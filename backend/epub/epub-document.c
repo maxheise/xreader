@@ -86,50 +86,17 @@ struct _EpubDocument
 	gchar *docTitle;
 };
 
-static void       epub_document_document_thumbnails_iface_init (EvDocumentThumbnailsInterface *iface);
 static void       epub_document_document_find_iface_init       (EvDocumentFindInterface       *iface);
 static void       epub_document_document_links_iface_init      (EvDocumentLinksInterface      *iface);
 
 EV_BACKEND_REGISTER_WITH_CODE (EpubDocument, epub_document,
 	{
-		EV_BACKEND_IMPLEMENT_INTERFACE (EV_TYPE_DOCUMENT_THUMBNAILS,
-						epub_document_document_thumbnails_iface_init);
 		 EV_BACKEND_IMPLEMENT_INTERFACE (EV_TYPE_DOCUMENT_FIND,
 								 epub_document_document_find_iface_init);
         EV_BACKEND_IMPLEMENT_INTERFACE (EV_TYPE_DOCUMENT_LINKS,
                                  epub_document_document_links_iface_init);
 
 	} );
-
-static void
-epub_document_thumbnails_get_dimensions (EvDocumentThumbnails *document,
-                                         EvRenderContext      *rc,
-                                         gint                 *width,
-                                         gint                 *height)
-{
-	gdouble page_width, page_height;
-
-	page_width = 800;
-	page_height = 1080;
-
-	*width = MAX ((gint)(page_width * rc->scale + 0.5), 1);
-	*height = MAX ((gint)(page_height * rc->scale + 0.5), 1);
-}
-
-static GdkPixbuf *
-epub_document_thumbnails_get_thumbnail (EvDocumentThumbnails *document,
-                                        EvRenderContext      *rc,
-                                        gboolean              border)
-{
-	cairo_surface_t *webpage;
-	GdkPixbuf *thumbnailpix = NULL ;
-	gint width,height;
-	epub_document_thumbnails_get_dimensions (document, rc, &width, &height);
-	webpage = ev_document_misc_surface_rotate_and_scale (rc->page->backend_page,
-	                                                     width, height, 0);
-	thumbnailpix = ev_document_misc_pixbuf_from_surface (webpage);
-	return thumbnailpix;
-}
 
 static gboolean
 in_tag(const char* found)
@@ -334,13 +301,6 @@ epub_document_links_get_links (EvDocumentLinks *document_links,
 	 * ev_mapping_list_new()
 	 */
 	return NULL;
-}
-
-static void
-epub_document_document_thumbnails_iface_init (EvDocumentThumbnailsInterface *iface)
-{
-	iface->get_thumbnail = epub_document_thumbnails_get_thumbnail;
-	iface->get_dimensions = epub_document_thumbnails_get_dimensions;
 }
 
 static void
