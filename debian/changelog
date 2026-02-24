@@ -1,3 +1,10 @@
+xreader (4.6.4~local1) zena; urgency=medium
+
+  * Add markdown rendering backend; fix night mode restoration for web
+    documents
+
+ -- Maximilian Heise <7600641+maxheise@users.noreply.github.com>  Wed, 18 Feb 2026 22:25:31 +0100
+
 xreader (4.6.3) zena; urgency=medium
 
   * l10n: Update translations
