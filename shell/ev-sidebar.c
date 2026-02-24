@@ -31,6 +31,7 @@
 
 #include "ev-sidebar.h"
 #include "ev-sidebar-page.h"
+#include "ev-document-model.h"
 
 enum
 {
@@ -56,6 +57,10 @@ struct _EvSidebarPrivate {
 
 	EvDocumentModel *model;
 	GtkTreeModel *page_model;
+
+	GtkCssProvider  *night_css;
+	GdkScreen       *night_screen;
+	gulong           inverted_handler_id;
 };
 
 G_DEFINE_TYPE_WITH_PRIVATE (EvSidebar, ev_sidebar, GTK_TYPE_BOX)
@@ -73,6 +78,23 @@ ev_sidebar_dispose (GObject *object)
 	if (ev_sidebar->priv->page_model) {
 		g_object_unref (ev_sidebar->priv->page_model);
 		ev_sidebar->priv->page_model = NULL;
+	}
+
+	if (ev_sidebar->priv->inverted_handler_id && ev_sidebar->priv->model) {
+		g_signal_handler_disconnect (ev_sidebar->priv->model,
+		                             ev_sidebar->priv->inverted_handler_id);
+		ev_sidebar->priv->inverted_handler_id = 0;
+	}
+
+	if (ev_sidebar->priv->night_css && ev_sidebar->priv->night_screen) {
+		gtk_style_context_remove_provider_for_screen (
+			ev_sidebar->priv->night_screen,
+			GTK_STYLE_PROVIDER (ev_sidebar->priv->night_css));
+		ev_sidebar->priv->night_screen = NULL;
+	}
+	if (ev_sidebar->priv->night_css) {
+		g_object_unref (ev_sidebar->priv->night_css);
+		ev_sidebar->priv->night_css = NULL;
 	}
 
 	(* G_OBJECT_CLASS (ev_sidebar_parent_class)->dispose) (object);
@@ -404,6 +426,77 @@ ev_sidebar_init (EvSidebar *ev_sidebar)
 
 	gtk_widget_set_sensitive (GTK_WIDGET (ev_sidebar->priv->notebook), FALSE);
 	gtk_widget_set_sensitive (GTK_WIDGET (ev_sidebar->priv->select_button), FALSE);
+
+	/* Night mode CSS provider: styles the entire sidebar
+	 * when the "night-sidebar" class is applied.  Registered
+	 * with the screen later in ev_sidebar_set_model() once
+	 * the widget is in a window hierarchy. */
+	{
+		const gchar *night_css_data =
+			"box.night-sidebar {"
+			"  background-color: #1a1a2e;"
+			"}\n"
+			"box.night-sidebar notebook,"
+			"box.night-sidebar notebook > stack {"
+			"  background-color: #1a1a2e;"
+			"}\n"
+			"box.night-sidebar scrolledwindow {"
+			"  background-color: #1a1a2e;"
+			"}\n"
+			"box.night-sidebar treeview.view {"
+			"  background-color: #1a1a2e;"
+			"  color: #e0e0e0;"
+			"}\n"
+			"box.night-sidebar treeview.view:selected {"
+			"  background-color: @theme_selected_bg_color;"
+			"  color: @theme_selected_fg_color;"
+			"}\n"
+			"box.night-sidebar treeview.view:hover {"
+			"  background-color: #2a2a4e;"
+			"}\n"
+			"box.night-sidebar iconview.view {"
+			"  background-color: #1a1a2e;"
+			"  color: #e0e0e0;"
+			"}\n"
+			"box.night-sidebar toolbar,"
+			"box.night-sidebar separator {"
+			"  background-color: #1a1a2e;"
+			"}\n"
+			"box.night-sidebar > box {"
+			"  background-color: #1a1a2e;"
+			"}\n"
+			"box.night-sidebar button {"
+			"  color: #e0e0e0;"
+			"}\n"
+			"box.night-sidebar label {"
+			"  color: #e0e0e0;"
+			"}\n"
+			"box.night-sidebar > box button {"
+			"  background-color: #2a2a3e;"
+			"  color: #e0e0e0;"
+			"  border-color: #4a4a5e;"
+			"}\n"
+			"box.night-sidebar > box button label {"
+			"  color: #e0e0e0;"
+			"}\n"
+			"box.night-sidebar > box button image {"
+			"  color: #e0e0e0;"
+			"  -gtk-icon-filter: brightness(2);"
+			"}\n"
+			"box.night-sidebar evsidebarthumbnails.page-thumbnail {"
+			"  border: 2px solid white;"
+			"}\n"
+			"box.night-sidebar scrollbar {"
+			"  background-color: #2a2a3e;"
+			"}\n"
+			"box.night-sidebar scrollbar slider {"
+			"  background-color: #4a4a5e;"
+			"}";
+
+		ev_sidebar->priv->night_css = gtk_css_provider_new ();
+		gtk_css_provider_load_from_data (ev_sidebar->priv->night_css,
+		                                 night_css_data, -1, NULL);
+	}
 }
 
 /* Public functions */
@@ -513,18 +606,79 @@ ev_sidebar_document_changed_cb (EvDocumentModel *model,
 	}
 }
 
+static void
+ev_sidebar_inverted_colors_changed_cb (EvDocumentModel *model,
+				       GParamSpec      *pspec,
+				       EvSidebar       *sidebar)
+{
+#if 0
+	g_print ("[NIGHT-DBG] ev-sidebar.c: "
+		 "inverted_colors_changed_cb: "
+		 "inverted=%d\n",
+		 ev_document_model_get_inverted_colors (model));
+#endif
+
+	gboolean inverted;
+	GtkStyleContext *context;
+
+	inverted = ev_document_model_get_inverted_colors (model);
+	context = gtk_widget_get_style_context (GTK_WIDGET (sidebar));
+
+	if (inverted) {
+		gtk_style_context_add_class (context, "night-sidebar");
+	} else {
+		gtk_style_context_remove_class (context, "night-sidebar");
+	}
+}
+
 void
 ev_sidebar_set_model (EvSidebar       *sidebar,
 		      EvDocumentModel *model)
 {
+	EvSidebarPrivate *priv = sidebar->priv;
+
+#if 0
+	g_print ("[NIGHT-DBG] ev-sidebar.c: "
+		 "set_model: entry, model inverted=%d\n",
+		 ev_document_model_get_inverted_colors (model));
+#endif
+
 	g_return_if_fail (EV_IS_SIDEBAR (sidebar));
 	g_return_if_fail (EV_IS_DOCUMENT_MODEL (model));
 
-	if (model == sidebar->priv->model)
+	if (model == priv->model)
 		return;
 
-	sidebar->priv->model = model;
+	priv->model = model;
 	g_signal_connect (model, "notify::document",
 			  G_CALLBACK (ev_sidebar_document_changed_cb),
 			  sidebar);
+
+	/* Register the night mode CSS provider with the screen.
+	 * This cannot be done in init() because the widget may
+	 * not yet be in a window hierarchy at that point. */
+	if (priv->night_css && !priv->night_screen) {
+		priv->night_screen = gtk_widget_get_screen (
+			GTK_WIDGET (sidebar));
+		gtk_style_context_add_provider_for_screen (
+			priv->night_screen,
+			GTK_STYLE_PROVIDER (priv->night_css),
+			GTK_STYLE_PROVIDER_PRIORITY_USER);
+	}
+
+	/* Track inverted-colors changes to toggle sidebar
+	 * night mode styling on and off. */
+	priv->inverted_handler_id = g_signal_connect (
+		priv->model, "notify::inverted-colors",
+		G_CALLBACK (ev_sidebar_inverted_colors_changed_cb),
+		sidebar);
+
+	/* Apply initial state in case inverted mode was
+	 * already active before the sidebar was created. */
+#if 0
+	g_print ("[NIGHT-DBG] ev-sidebar.c: "
+		 "set_model: calling initial cb\n");
+#endif
+	ev_sidebar_inverted_colors_changed_cb (priv->model, NULL,
+	                                       sidebar);
 }

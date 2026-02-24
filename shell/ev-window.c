@@ -1091,6 +1091,16 @@ ev_window_init_metadata_with_default_values (EvWindow *window)
     if (!ev_metadata_has_key (metadata, "inverted-colors")) {
         ev_metadata_set_boolean (metadata, "inverted-colors", g_settings_get_boolean (settings, "inverted-colors"));
     }
+#if 0 /* FIXME: remove before upstream PR */
+    g_print ("[NIGHT-DBG] ev-window.c: "
+             "init_metadata_defaults: "
+             "inverted-colors key exists=%d, "
+             "GSettings default=%d\n",
+             ev_metadata_has_key (metadata,
+                                  "inverted-colors"),
+             g_settings_get_boolean (settings,
+                                     "inverted-colors"));
+#endif
     if (!ev_metadata_has_key (metadata, "sizing_mode")) {
         EvSizingMode mode = g_settings_get_enum (settings, "sizing-mode");
 
@@ -1202,6 +1212,14 @@ setup_model_from_metadata (EvWindow *window)
     if (ev_metadata_get_boolean (window->priv->metadata, "inverted-colors", &inverted_colors)) {
         ev_document_model_set_inverted_colors (window->priv->model, inverted_colors);
     }
+#if 0 /* FIXME: remove before upstream PR */
+    g_print ("[NIGHT-DBG] ev-window.c: "
+             "setup_model_from_metadata: "
+             "metadata has key=%d, value=%d\n",
+             ev_metadata_has_key (window->priv->metadata,
+                                  "inverted-colors"),
+             inverted_colors);
+#endif
 
     /* Continuous */
     if (ev_metadata_get_boolean (window->priv->metadata, "continuous", &continuous)) {
@@ -1356,6 +1374,12 @@ ev_window_setup_default (EvWindow *ev_window)
     ev_document_model_set_dual_page (model, g_settings_get_boolean (settings, "dual-page"));
     ev_document_model_set_dual_page_odd_pages_left (model, g_settings_get_boolean (settings, "dual-page-odd-left"));
     ev_document_model_set_rtl (model, gtk_widget_get_default_direction () == GTK_TEXT_DIR_RTL ? TRUE : FALSE);
+#if 0 /* FIXME: remove before upstream PR */
+    g_print ("[NIGHT-DBG] ev-window.c: "
+             "setup_default: GSettings inverted=%d\n",
+             g_settings_get_boolean (settings,
+                                     "inverted-colors"));
+#endif
     ev_document_model_set_inverted_colors (model, g_settings_get_boolean (settings, "inverted-colors"));
     ev_document_model_set_sizing_mode (model, g_settings_get_enum (settings, "sizing-mode"));
     if (ev_document_model_get_sizing_mode (model) == EV_SIZING_FREE)
@@ -1524,6 +1548,18 @@ ev_window_set_document (EvWindow *ev_window,
 
     gtk_widget_show (ev_window->priv->toolbar);
 
+#if 0 /* FIXME: remove before upstream PR */
+    g_print ("[NIGHT-DBG] ev-window.c: "
+             "set_document: iswebdoc=%d, "
+             "model inverted=%d, "
+             "switching to %s\n",
+             document->iswebdocument,
+             ev_document_model_get_inverted_colors (
+                     ev_window->priv->model),
+             document->iswebdocument
+                     ? "EvWebView" : "EvView");
+#endif
+
 #if ENABLE_EPUB || ENABLE_MARKDOWN
     if (document->iswebdocument == TRUE && ev_window->priv->view != NULL)
     {
@@ -1656,9 +1692,24 @@ ev_window_load_job_cb (EvJob *job,
 
     g_assert (job_load->uri);
 
+#if 0 /* FIXME: remove before upstream PR */
+    g_print ("[NIGHT-DBG] ev-window.c: "
+             "load_job_cb: job %s, "
+             "model inverted=%d\n",
+             ev_job_is_failed (job) ? "FAILED" : "OK",
+             ev_document_model_get_inverted_colors (
+                     ev_window->priv->model));
+#endif
+
     ev_view_set_loading (EV_VIEW (ev_window->priv->view), FALSE);
     /* Success! */
     if (!ev_job_is_failed (job)) {
+#if 0 /* FIXME: remove before upstream PR */
+        g_print ("[NIGHT-DBG] ev-window.c: "
+                 "load_job_cb: about to set_document, "
+                 "iswebdoc=%d\n",
+                 EV_JOB (job)->document->iswebdocument);
+#endif
         ev_document_model_set_document (ev_window->priv->model, document);
 
 #ifdef ENABLE_DBUS
@@ -2124,6 +2175,21 @@ ev_window_open_uri (EvWindow       *ev_window,
         ev_window->priv->metadata = NULL;
     }
 
+#if 0 /* FIXME: remove before upstream PR */
+    g_print ("[NIGHT-DBG] ev-window.c: "
+             "open_uri: metadata created, "
+             "has_metadata=%d\n",
+             (ev_window->priv->metadata != NULL));
+#endif
+
+#if 0 /* FIXME: remove before upstream PR */
+    g_print ("[NIGHT-DBG] ev-window.c: "
+             "open_uri: defaults seeded, "
+             "model inverted=%d\n",
+             ev_document_model_get_inverted_colors (
+                     ev_window->priv->model));
+#endif
+
     if (ev_window->priv->metadata) {
         ev_window->priv->bookmarks = ev_bookmarks_new (ev_window->priv->metadata);
         ev_sidebar_bookmarks_set_bookmarks (EV_SIDEBAR_BOOKMARKS (ev_window->priv->sidebar_bookmarks),
@@ -2146,6 +2212,13 @@ ev_window_open_uri (EvWindow       *ev_window,
 
     setup_size_from_metadata (ev_window);
     setup_model_from_metadata (ev_window);
+#if 0 /* FIXME: remove before upstream PR */
+    g_print ("[NIGHT-DBG] ev-window.c: "
+             "open_uri: metadata applied, "
+             "model inverted=%d\n",
+             ev_document_model_get_inverted_colors (
+                     ev_window->priv->model));
+#endif
     ev_window_setup_bookmarks (ev_window);
 
     ev_window->priv->load_job = ev_job_load_new (uri);
@@ -4487,6 +4560,13 @@ ev_window_cmd_view_inverted_colors (GtkAction *action,
 {
     gboolean inverted_colors = ev_document_model_get_inverted_colors (ev_window->priv->model);
 
+#if 0 /* FIXME: remove before upstream PR */
+    g_print ("[NIGHT-DBG] ev-window.c: "
+             "cmd_view_inverted_colors (Ctrl+I): "
+             "current=%d, setting=%d\n",
+             inverted_colors, !inverted_colors);
+#endif
+
     ev_document_model_set_inverted_colors (ev_window->priv->model, !inverted_colors);
 }
 
@@ -5031,6 +5111,16 @@ ev_window_inverted_colors_changed_cb (EvDocumentModel *model,
                                       EvWindow        *window)
 {
     gboolean inverted_colors = ev_document_model_get_inverted_colors (model);
+
+#if 0 /* FIXME: remove before upstream PR */
+    g_print ("[NIGHT-DBG] ev-window.c: "
+             "inverted_colors_changed_cb: "
+             "inverted=%d, has_metadata=%d, "
+             "is_empty=%d\n",
+             ev_document_model_get_inverted_colors (model),
+             (window->priv->metadata != NULL),
+             ev_window_is_empty (window));
+#endif
 
     ev_window_update_inverted_colors_action (window);
 

@@ -319,6 +319,14 @@ void
 ev_document_model_set_document (EvDocumentModel *model,
 				EvDocument      *document)
 {
+#if 0 /* FIXME: remove before upstream PR */
+	g_print ("[NIGHT-DBG] ev-document-model.c: "
+		 "set_document: document=%p, "
+		 "current inverted=%d\n",
+		 (void *)document,
+		 model->inverted_colors);
+#endif
+
 	g_return_if_fail (EV_IS_DOCUMENT_MODEL (model));
 	g_return_if_fail (EV_IS_DOCUMENT (document));
 
@@ -519,6 +527,17 @@ ev_document_model_set_inverted_colors (EvDocumentModel *model,
 				       gboolean         inverted_colors)
 {
 	g_return_if_fail (EV_IS_DOCUMENT_MODEL (model));
+
+#if 0 /* FIXME: remove before upstream PR */
+	g_print ("[NIGHT-DBG] ev-document-model.c: "
+		 "set_inverted_colors called: "
+		 "old=%d new=%d (will %s)\n",
+		 model->inverted_colors,
+		 inverted_colors,
+		 (inverted_colors == model->inverted_colors)
+		     ? "SKIP (unchanged)"
+		     : "FIRE signal");
+#endif
 
 	if (inverted_colors == model->inverted_colors)
 		return;

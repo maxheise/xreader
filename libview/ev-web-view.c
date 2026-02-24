@@ -243,6 +243,14 @@ static void
 ev_web_view_change_page (EvWebView *webview,
 		         gint    new_page)
 {
+#if 0 /* FIXME: remove before upstream PR */
+	g_print ("[NIGHT-DBG] ev-web-view.c: "
+		 "change_page: page=%d, "
+		 "model inverted=%d\n",
+		 new_page,
+		 ev_document_model_get_inverted_colors (
+			 webview->model));
+#endif
 	g_return_if_fail(EV_IS_WEB_VIEW(webview));
 	
 	EvDocumentClass *klass = EV_DOCUMENT_GET_CLASS(webview->document);
@@ -303,6 +311,15 @@ ev_web_view_document_changed_cb (EvDocumentModel *model,
   			         GParamSpec      *pspec,
 			         EvWebView       *webview)
 {
+#if 0 /* FIXME: remove before upstream PR */
+	g_print ("[NIGHT-DBG] ev-web-view.c: "
+		 "document_changed_cb: "
+		 "document=%p, model_inverted=%d, "
+		 "inverted_stylesheet=%d\n",
+		 (void *)ev_document_model_get_document (model),
+		 ev_document_model_get_inverted_colors (model),
+		 webview->inverted_stylesheet);
+#endif
 	g_return_if_fail(EV_IS_WEB_VIEW(webview));
 	
 	EvDocument *document = ev_document_model_get_document (model);
@@ -318,8 +335,24 @@ ev_web_view_document_changed_cb (EvDocumentModel *model,
 			g_object_ref(webview->document);
 		}
 		webview->inverted_stylesheet = FALSE;
+
+		/*
+		 * Apply inverted colors if the model state requires it.
+		 * This handles the case where inverted-colors was set
+		 * before the document loaded (e.g. restored from metadata
+		 * at startup).  The notify::inverted-colors signal fired
+		 * when document was still NULL, so EvWebView missed it.
+		 * We must apply the night stylesheet here so the page
+		 * renders correctly on the first load.
+		 */
+		if (ev_document_model_get_inverted_colors (model)) {
+			ev_document_check_add_night_sheet (webview->document);
+			webview->inverted_stylesheet = TRUE;
+			ev_document_toggle_night_mode (webview->document, TRUE);
+		}
+
 		gint current_page = ev_document_model_get_page(model);
-		
+
 		ev_web_view_change_page (webview, current_page);
 		
 	}
@@ -330,6 +363,19 @@ ev_web_view_inverted_colors_changed_cb (EvDocumentModel *model,
 				        GParamSpec      *pspec,
 				        EvWebView       *webview)
 {
+#if 0 /* FIXME: remove before upstream PR */
+	{
+		EvDocument *dbg_doc =
+			ev_document_model_get_document (model);
+		g_print ("[NIGHT-DBG] ev-web-view.c: "
+			 "inverted_colors_changed_cb: "
+			 "inverted=%d, document=%p, "
+			 "iswebdoc=%d\n",
+			 ev_document_model_get_inverted_colors (model),
+			 (void *)dbg_doc,
+			 dbg_doc ? dbg_doc->iswebdocument : -1);
+	}
+#endif
 	EvDocument *document = ev_document_model_get_document(model);
 
 	if (!document || !document->iswebdocument)
@@ -339,19 +385,24 @@ ev_web_view_inverted_colors_changed_cb (EvDocumentModel *model,
 		if (document == NULL) {
 			ev_document_model_set_inverted_colors(model,FALSE);
 			return;
-		}		
+		}
 		if (webview->inverted_stylesheet == FALSE) {
 			ev_document_check_add_night_sheet(document);
 			webview->inverted_stylesheet = TRUE;
 		}
 		ev_document_toggle_night_mode(document,TRUE);
-		webkit_web_view_reload(WEBKIT_WEB_VIEW(webview));
 	}
 	else {
 		if (document != NULL) {
 			ev_document_toggle_night_mode(document,FALSE);
-			webkit_web_view_reload(WEBKIT_WEB_VIEW(webview));
 		}
+	}
+
+	{
+		EvPage *page = ev_document_get_page(document,
+		                                    webview->current_page);
+		ev_web_view_load_page_content(webview, page);
+		g_object_unref(page);
 	}
 }
 
@@ -386,11 +437,17 @@ model_scale_changed_cb (EvDocumentModel *model,
 	webkit_web_view_set_zoom_level (
 		WEBKIT_WEB_VIEW (webview), new_zoom);
 	webview->updating_zoom = FALSE;
+}
 
 void
 ev_web_view_set_model (EvWebView          *webview,
 		       EvDocumentModel    *model)
 {
+#if 0 /* FIXME: remove before upstream PR */
+	g_print ("[NIGHT-DBG] ev-web-view.c: "
+		 "set_model: entry, model inverted=%d\n",
+		 ev_document_model_get_inverted_colors (model));
+#endif
 	g_return_if_fail (EV_IS_WEB_VIEW (webview));
 	g_return_if_fail (EV_IS_DOCUMENT_MODEL (model));
 
@@ -403,6 +460,9 @@ ev_web_view_set_model (EvWebView          *webview,
 						      webview);
 		g_signal_handlers_disconnect_by_func (webview->model,
 						      ev_web_view_page_changed_cb,
+						      webview);
+		g_signal_handlers_disconnect_by_func (webview->model,
+						      ev_web_view_inverted_colors_changed_cb,
 						      webview);
 		g_signal_handlers_disconnect_by_func (webview->model,
 						      model_scale_changed_cb,

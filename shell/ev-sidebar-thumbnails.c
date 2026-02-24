@@ -1075,6 +1075,13 @@ ev_sidebar_thumbnails_inverted_colors_changed_cb (EvDocumentModel     *model,
 						  GParamSpec          *pspec,
 						  EvSidebarThumbnails *sidebar_thumbnails)
 {
+#if 0 /* FIXME: remove before upstream PR */
+	g_print ("[NIGHT-DBG] ev-sidebar-thumbnails.c: "
+		 "inverted_colors_changed_cb: "
+		 "inverted=%d\n",
+		 ev_document_model_get_inverted_colors (model));
+#endif
+
 	gboolean inverted_colors = ev_document_model_get_inverted_colors (model);
 
 	sidebar_thumbnails->priv->inverted_colors = inverted_colors;

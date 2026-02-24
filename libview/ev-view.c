@@ -6011,6 +6011,12 @@ setup_caches (EvView *view)
 				 EV_PAGE_DATA_INCLUDE_TEXT);
 
 	inverted_colors = ev_document_model_get_inverted_colors (view->model);
+#if 0 /* FIXME: remove before upstream PR */
+	g_print ("[NIGHT-DBG] ev-view.c: "
+		 "setup_caches: inverted=%d "
+		 "(propagating to pixbuf cache)\n",
+		 inverted_colors);
+#endif
 	ev_pixbuf_cache_set_inverted_colors (view->pixbuf_cache, inverted_colors);
 	g_signal_connect (view->pixbuf_cache, "job-finished", G_CALLBACK (job_finished_cb), view);
 }
@@ -6200,6 +6206,14 @@ ev_view_inverted_colors_changed_cb (EvDocumentModel *model,
 				    GParamSpec      *pspec,
 				    EvView          *view)
 {
+#if 0 /* FIXME: remove before upstream PR */
+	g_print ("[NIGHT-DBG] ev-view.c: "
+		 "inverted_colors_changed_cb: "
+		 "inverted=%d, has_pixbuf_cache=%d\n",
+		 ev_document_model_get_inverted_colors (model),
+		 (view->pixbuf_cache != NULL));
+#endif
+
 	if (view->pixbuf_cache) {
 		gboolean inverted_colors;
 

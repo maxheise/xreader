@@ -189,6 +189,13 @@ ev_sidebar_links_class_init (EvSidebarLinksClass *ev_sidebar_links_class)
 
 	widget_class->map = ev_sidebar_links_map;
 
+#if GTK_CHECK_VERSION(3, 20, 0)
+	/* Register CSS node name for the sidebar links widget.
+	 * Allows CSS rules to target this sidebar page using
+	 * the "evsidebarlinks" node name. */
+	gtk_widget_class_set_css_name (widget_class, "evsidebarlinks");
+#endif
+
 	signals[LINK_ACTIVATED] = g_signal_new ("link-activated",
 			 G_TYPE_FROM_CLASS (g_object_class),
 		         G_SIGNAL_RUN_LAST | G_SIGNAL_ACTION,
