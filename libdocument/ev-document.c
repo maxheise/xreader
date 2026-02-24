@@ -245,7 +245,9 @@ ev_document_load (EvDocument  *document,
 	 */
 	mimetype = ev_file_get_mime_type (uri, TRUE, &err);
 
-	if (!g_strcmp0 (mimetype ,"application/epub+zip"))
+	if (!g_strcmp0 (mimetype ,"application/epub+zip") ||
+	    !g_strcmp0 (mimetype, "text/markdown") ||
+	    !g_strcmp0 (mimetype, "text/x-markdown"))
 		document->iswebdocument=TRUE ;
 		
 	retval = klass->load (document, uri, &err);

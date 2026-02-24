@@ -1,0 +1,4 @@
+[Xreader Backend]
+Module=markdowndocument
+_TypeDescription=Markdown Document
+MimeType=text/markdown;text/x-markdown;

@@ -121,11 +121,22 @@ if get_option('xps')
     xreader_mime_types += 'application/oxps;application/vnd.ms-xpsdocument;'
 endif
 
+# Markdown backend
+if get_option('markdown')
+    cmark_gfm_dep = dependency('libcmark-gfm', required: true)
+    backend_subdirs += 'markdown'
+    xreader_mime_types += 'text/markdown;text/x-markdown;'
+endif
+
 # Don't include epub in the thumbnailer mime_types, it's handled by xapp-epub-thumbnailer.
 thumbnailer_mime_types = xreader_mime_types
 
-if get_option('epub')
+# WebKit2GTK is needed by epub and markdown backends
+if get_option('epub') or get_option('markdown')
     webkit = dependency('webkit2gtk-4.1', version: '>= 2.4.3', required: false)
+endif
+
+if get_option('epub')
     backend_subdirs += 'epub'
     xreader_mime_types += 'application/epub+zip;'
 endif
@@ -201,6 +212,10 @@ endif
 
 if get_option('epub')
     c_args += '-DENABLE_EPUB'
+endif
+
+if get_option('markdown')
+    c_args += '-DENABLE_MARKDOWN'
 endif
 
 if not get_option('deprecated_warnings')

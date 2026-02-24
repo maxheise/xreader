@@ -1,0 +1,50 @@
+<schemalist>
+
+  <schema id="org.x.reader.backends.markdown"
+          path="/org/x/reader/backends/markdown/">
+
+    <key name="hard-breaks" type="b">
+      <default>false</default>
+      <summary>Render single newlines as line breaks</summary>
+      <description>When true, a single newline in markdown source produces a visible line break (HTML br element). When false (CommonMark default), single newlines are treated as spaces. Set to true for GitHub-issues-style rendering. Maps to CMARK_OPT_HARDBREAKS.</description>
+    </key>
+
+    <key name="smart-typography" type="b">
+      <default>false</default>
+      <summary>Convert straight quotes to curly quotes</summary>
+      <description>When true, straight quotes become curly quotes, -- becomes en-dash, --- becomes em-dash, and ... becomes ellipsis. Maps to CMARK_OPT_SMART.</description>
+    </key>
+
+    <key name="footnotes" type="b">
+      <default>false</default>
+      <summary>Enable footnote syntax</summary>
+      <description>When true, [^1] footnote references and [^1]: footnote definitions are parsed. Maps to CMARK_OPT_FOOTNOTES.</description>
+    </key>
+
+    <key name="strikethrough-double-tilde" type="b">
+      <default>false</default>
+      <summary>Require double tildes for strikethrough</summary>
+      <description>When true, only ~~text~~ produces strikethrough. When false (GFM default), both ~text~ and ~~text~~ work. Maps to CMARK_OPT_STRIKETHROUGH_DOUBLE_TILDE.</description>
+    </key>
+
+    <key name="table-css-style" type="b">
+      <default>true</default>
+      <summary>Use CSS style attributes for table alignment</summary>
+      <description>When true, table cell alignment uses CSS style attributes instead of HTML align attributes. Produces cleaner HTML. Maps to CMARK_OPT_TABLE_PREFER_STYLE_ATTRIBUTES.</description>
+    </key>
+
+    <key name="github-pre-lang" type="b">
+      <default>true</default>
+      <summary>GitHub-style code block language class</summary>
+      <description>When true, fenced code blocks use class="language-X" on the code element (GitHub style). Maps to CMARK_OPT_GITHUB_PRE_LANG.</description>
+    </key>
+
+    <key name="body-max-width" type="s">
+      <default>'90%'</default>
+      <summary>Maximum width of the document body</summary>
+      <description>CSS max-width value for the body element. Use a percentage like '90%' for responsive width, a fixed value like '48em' or '800px' for a fixed content column, or 'none' for no limit. Default is '90%'.</description>
+    </key>
+
+  </schema>
+
+</schemalist>

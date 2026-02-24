@@ -20,7 +20,7 @@
 
 #include "config.h"
 
-#if ENABLE_EPUB
+#if ENABLE_EPUB || ENABLE_MARKDOWN
 #include <glib/gi18n-lib.h>
 #include <gtk/gtk.h>
 #include <stdlib.h>
@@ -30,10 +30,25 @@
 #include "ev-web-view.h"
 #include "ev-document-model.h"
 #include "ev-jobs.h"
+#include "ev-document-misc.h"
 
 #define EV_WEB_VIEW_CLASS(klass)    (G_TYPE_CHECK_CLASS_CAST ((klass), EV_TYPE_WEB_VIEW, EvWebViewClass))
 #define EV_IS_WEB_VIEW_CLASS(klass) (G_TYPE_CHECK_CLASS_TYPE ((klass), EV_TYPE_WEB_VIEW))
 #define EV_WEB_VIEW_GET_CLASS(obj)  (G_TYPE_INSTANCE_GET_CLASS ((obj), EV_TYPE_WEB_VIEW, EvWebViewClass))
+
+/* Zoom bounds and step size for web document zoom.
+ * Minimum 50% allows zooming out for overview.
+ * Maximum 400% provides enough magnification for
+ * accessibility.  Step size 0.1 matches the existing
+ * EvView zoom behavior. */
+#define EV_WEB_VIEW_MIN_ZOOM_LEVEL  0.5
+#define EV_WEB_VIEW_MAX_ZOOM_LEVEL  4.0
+#define EV_WEB_VIEW_ZOOM_STEP       0.1
+
+/* Typographic point: 1 pt = 1/72 inch.  Used for
+ * DPI conversion between WebKit's raw zoom level
+ * and EvDocumentModel's DPI-normalized scale. */
+#define POINTS_PER_INCH             72.0
 
  typedef enum {
  	EV_WEB_VIEW_FIND_NEXT,
@@ -62,6 +77,7 @@ struct _EvWebView
 	WebKitFindOptions findoptions;
 	gdouble zoom_level;
 	gchar *hlink;
+	gboolean updating_zoom;  /* reentrancy guard for zoom sync */
 };
 
 struct _EvWebViewClass 
@@ -86,6 +102,27 @@ static void       ev_web_view_init                          (EvWebView          
 
 G_DEFINE_TYPE (EvWebView, ev_web_view, WEBKIT_TYPE_WEB_VIEW)
 
+#define EV_WEB_VIEW_PAGE_BASE_URI "base-uri"
+
+static void
+ev_web_view_load_page_content (EvWebView *webview,
+                               EvPage    *page)
+{
+	const gchar *base_uri =
+		g_object_get_data (G_OBJECT (page),
+		                   EV_WEB_VIEW_PAGE_BASE_URI);
+	if (base_uri) {
+		webkit_web_view_load_html (
+			WEBKIT_WEB_VIEW (webview),
+			(gchar *)page->backend_page,
+			base_uri);
+	} else {
+		webkit_web_view_load_uri (
+			WEBKIT_WEB_VIEW (webview),
+			(gchar *)page->backend_page);
+	}
+}
+
 static void
 web_view_update_range_and_current_page (EvWebView *webview)
 {
@@ -97,7 +134,8 @@ web_view_update_range_and_current_page (EvWebView *webview)
 	ev_document_model_set_page(webview->model, 0);
 	webview->current_page = 0;
 	EvPage *webpage = ev_document_get_page(webview->document,0);
-	webkit_web_view_load_uri(WEBKIT_WEB_VIEW(webview),(gchar*)webpage->backend_page);
+	ev_web_view_load_page_content(webview, webpage);
+	g_object_unref(webpage);
 }
 
 static void
@@ -135,12 +173,49 @@ ev_web_view_class_init (EvWebViewClass *klass)
 	G_OBJECT_CLASS(klass)->dispose = ev_web_view_dispose;
 }
 
+static gboolean
+on_decide_policy (WebKitWebView           *web_view,
+                  WebKitPolicyDecision    *decision,
+                  WebKitPolicyDecisionType type,
+                  gpointer                user_data)
+{
+	if (type == WEBKIT_POLICY_DECISION_TYPE_NAVIGATION_ACTION ||
+	    type == WEBKIT_POLICY_DECISION_TYPE_NEW_WINDOW_ACTION) {
+		WebKitNavigationAction *action;
+		WebKitURIRequest *request;
+		const gchar *uri;
+
+		action = webkit_navigation_policy_decision_get_navigation_action (
+			WEBKIT_NAVIGATION_POLICY_DECISION (decision));
+		request = webkit_navigation_action_get_request (action);
+		uri = webkit_uri_request_get_uri (request);
+
+		if (!g_str_has_prefix (uri, "file://") &&
+		    !g_str_has_prefix (uri, "data:")) {
+			webkit_policy_decision_ignore (decision);
+			return TRUE;
+		}
+	}
+	return FALSE;
+}
+
 static void
 ev_web_view_init (EvWebView *webview)
 {
+	WebKitSettings *settings;
+
 	gtk_widget_set_can_focus (GTK_WIDGET (webview), TRUE);
 
 	gtk_widget_set_has_window (GTK_WIDGET (webview), TRUE);
+
+	settings = webkit_web_view_get_settings (
+		WEBKIT_WEB_VIEW (webview));
+	webkit_settings_set_enable_javascript (settings, FALSE);
+	webkit_settings_set_enable_javascript_markup (
+		settings, FALSE);
+
+	g_signal_connect (webview, "decide-policy",
+		G_CALLBACK (on_decide_policy), NULL);
 
 	webview->current_page = 0;
 
@@ -182,7 +257,7 @@ ev_web_view_change_page (EvWebView *webview,
 	}
 	else {
 		EvPage *page = klass->get_page(webview->document,new_page);
-		webkit_web_view_load_uri(WEBKIT_WEB_VIEW(webview),(gchar*)page->backend_page);
+		ev_web_view_load_page_content(webview, page);
 		g_object_unref (page);
 	}
 }
@@ -199,7 +274,10 @@ ev_web_view_page_changed_cb (EvDocumentModel *model,
 	if (webview->current_page != new_page) {
 		ev_web_view_change_page (webview, new_page);
 	} else {
-		webkit_web_view_reload (WEBKIT_WEB_VIEW(webview));
+		EvPage *page = ev_document_get_page(webview->document,
+		                                    new_page);
+		ev_web_view_load_page_content(webview, page);
+		g_object_unref(page);
 	}
 }
 
@@ -277,6 +355,38 @@ ev_web_view_inverted_colors_changed_cb (EvDocumentModel *model,
 	}
 }
 
+/* Callback: model scale changed -> update WebKit zoom.
+ * This handles zoom via toolbar dropdown/entry. */
+static void
+model_scale_changed_cb (EvDocumentModel *model,
+                        GParamSpec      *pspec,
+                        EvWebView       *webview)
+{
+	gdouble screen_dpi;
+	gdouble new_zoom;
+
+	if (webview->updating_zoom)
+		return;
+
+	screen_dpi = ev_document_misc_get_screen_dpi_at_window (
+		GTK_WINDOW (gtk_widget_get_toplevel (
+			GTK_WIDGET (webview))));
+
+	new_zoom = ev_document_model_get_scale (model)
+	           * POINTS_PER_INCH / screen_dpi;
+
+	/* Clamp to valid range */
+	if (new_zoom < EV_WEB_VIEW_MIN_ZOOM_LEVEL)
+		new_zoom = EV_WEB_VIEW_MIN_ZOOM_LEVEL;
+	if (new_zoom > EV_WEB_VIEW_MAX_ZOOM_LEVEL)
+		new_zoom = EV_WEB_VIEW_MAX_ZOOM_LEVEL;
+
+	webview->updating_zoom = TRUE;
+	webview->zoom_level = new_zoom;
+	webkit_web_view_set_zoom_level (
+		WEBKIT_WEB_VIEW (webview), new_zoom);
+	webview->updating_zoom = FALSE;
+
 void
 ev_web_view_set_model (EvWebView          *webview,
 		       EvDocumentModel    *model)
@@ -294,6 +404,9 @@ ev_web_view_set_model (EvWebView          *webview,
 		g_signal_handlers_disconnect_by_func (webview->model,
 						      ev_web_view_page_changed_cb,
 						      webview);
+		g_signal_handlers_disconnect_by_func (webview->model,
+						      model_scale_changed_cb,
+						      webview);
 		g_object_unref (webview->model);
 	}
 	webview->model = g_object_ref (model);
@@ -304,6 +417,9 @@ ev_web_view_set_model (EvWebView          *webview,
 
 	ev_web_view_document_changed_cb (webview->model, NULL, webview);
 
+	g_signal_connect (webview->model, "notify::scale",
+			  G_CALLBACK (model_scale_changed_cb),
+			  webview);
 	g_signal_connect (webview->model, "notify::document",
 			  G_CALLBACK (ev_web_view_document_changed_cb),
 			  webview);
@@ -319,7 +435,9 @@ void
 ev_web_view_reload_page (EvWebView         *webview,
                          gint               page)
 {
-	webkit_web_view_reload (WEBKIT_WEB_VIEW(webview));
+	EvPage *evpage = ev_document_get_page(webview->document, page);
+	ev_web_view_load_page_content(webview, evpage);
+	g_object_unref(evpage);
 }
 
 void
@@ -348,12 +466,14 @@ ev_web_view_next_page (EvWebView *webview)
 		ev_document_model_set_page (webview->model, page);
 		EvPage *webpage = ev_document_get_page(webview->document,page);
 		webview->current_page = page ;
-		webkit_web_view_load_uri(WEBKIT_WEB_VIEW(webview),(gchar*)webpage->backend_page);
+		ev_web_view_load_page_content(webview, webpage);
+		g_object_unref(webpage);
 		return TRUE;
 	} else if (page == n_pages) {
 		ev_document_model_set_page (webview->model, page - 1);
 		EvPage *webpage = ev_document_get_page(webview->document,page);
-		webkit_web_view_load_uri(WEBKIT_WEB_VIEW(webview),(gchar*)webpage->backend_page);
+		ev_web_view_load_page_content(webview, webpage);
+		g_object_unref(webpage);
 		return TRUE;
 	} else {
 		return FALSE;
@@ -377,12 +497,14 @@ ev_web_view_previous_page (EvWebView *webview)
 	if (page >= 0) {
 		ev_document_model_set_page (webview->model, page);
 		EvPage *webpage = ev_document_get_page(webview->document,page);
-		webkit_web_view_load_uri(WEBKIT_WEB_VIEW(webview),(gchar*)webpage->backend_page);
+		ev_web_view_load_page_content(webview, webpage);
+		g_object_unref(webpage);
 		return TRUE;
 	} else if (page == -1) {
 		ev_document_model_set_page (webview->model, 0);
 		EvPage *webpage = ev_document_get_page(webview->document,page);
-		webkit_web_view_load_uri(WEBKIT_WEB_VIEW(webview),(gchar*)webpage->backend_page);
+		ev_web_view_load_page_content(webview, webpage);
+		g_object_unref(webpage);
 		return TRUE;
 	} else {	
 		return FALSE;
@@ -673,34 +795,85 @@ ev_web_view_copy(EvWebView *webview)
 }
 
 /*Zoom control*/
-gboolean
-ev_web_view_zoom_in(EvWebView *webview)
+
+/* Sync the current WebKit zoom level back to the
+ * EvDocumentModel so the toolbar percentage display
+ * reflects the actual zoom. */
+static void
+ev_web_view_sync_zoom_to_model (EvWebView *webview)
 {
-	webkit_web_view_set_zoom_level (WEBKIT_WEB_VIEW(webview),
-	                                (webview->zoom_level+= 0.1));
+	gdouble screen_dpi;
+
+	if (!webview->model)
+		return;
+	if (webview->updating_zoom)
+		return;
+
+	screen_dpi = ev_document_misc_get_screen_dpi_at_window (
+		GTK_WINDOW (gtk_widget_get_toplevel (
+			GTK_WIDGET (webview))));
+
+	webview->updating_zoom = TRUE;
+	ev_document_model_set_scale (webview->model,
+		webview->zoom_level * screen_dpi / POINTS_PER_INCH);
+	webview->updating_zoom = FALSE;
+}
+
+gboolean
+ev_web_view_zoom_in (EvWebView *webview)
+{
+	if (webview->zoom_level >= EV_WEB_VIEW_MAX_ZOOM_LEVEL)
+		return FALSE;
+
+	webview->zoom_level += EV_WEB_VIEW_ZOOM_STEP;
+	if (webview->zoom_level > EV_WEB_VIEW_MAX_ZOOM_LEVEL)
+		webview->zoom_level = EV_WEB_VIEW_MAX_ZOOM_LEVEL;
+
+	webkit_web_view_set_zoom_level (
+		WEBKIT_WEB_VIEW (webview), webview->zoom_level);
+	ev_web_view_sync_zoom_to_model (webview);
 	return TRUE;
 }
 
 gboolean
-ev_web_view_zoom_out(EvWebView *webview)
+ev_web_view_zoom_out (EvWebView *webview)
 {
-	if (webview->zoom_level == 1)
+	if (webview->zoom_level <= EV_WEB_VIEW_MIN_ZOOM_LEVEL)
 		return FALSE;
 
-	webkit_web_view_set_zoom_level (WEBKIT_WEB_VIEW(webview),
-	                                (webview->zoom_level -= 0.1));
+	webview->zoom_level -= EV_WEB_VIEW_ZOOM_STEP;
+	if (webview->zoom_level < EV_WEB_VIEW_MIN_ZOOM_LEVEL)
+		webview->zoom_level = EV_WEB_VIEW_MIN_ZOOM_LEVEL;
+
+	webkit_web_view_set_zoom_level (
+		WEBKIT_WEB_VIEW (webview), webview->zoom_level);
+	ev_web_view_sync_zoom_to_model (webview);
 	return TRUE;
 }
 
 gboolean
-ev_web_view_zoom_reset(EvWebView *webview)
+ev_web_view_zoom_reset (EvWebView *webview)
 {
-  if (webview->zoom_level == 1)
+	if (webview->zoom_level == 1.0)
 		return FALSE;
 
-	webkit_web_view_set_zoom_level (WEBKIT_WEB_VIEW(webview),
-	                                1.0);
+	webview->zoom_level = 1.0;
+	webkit_web_view_set_zoom_level (
+		WEBKIT_WEB_VIEW (webview), 1.0);
+	ev_web_view_sync_zoom_to_model (webview);
 	return TRUE;
+}
+
+gboolean
+ev_web_view_can_zoom_in (EvWebView *webview)
+{
+	return webview->zoom_level < EV_WEB_VIEW_MAX_ZOOM_LEVEL;
+}
+
+gboolean
+ev_web_view_can_zoom_out (EvWebView *webview)
+{
+	return webview->zoom_level > EV_WEB_VIEW_MIN_ZOOM_LEVEL;
 }
 
 /**
@@ -722,5 +895,8 @@ ev_web_view_disconnect_handlers(EvWebView *webview)
 	g_signal_handlers_disconnect_by_func(webview->model,
 	                                     ev_web_view_page_changed_cb,
 	                                     webview);
+	g_signal_handlers_disconnect_by_func(webview->model,
+	                                     model_scale_changed_cb,
+	                                     webview);
 }
-#endif
+#endif /* ENABLE_EPUB || ENABLE_MARKDOWN */

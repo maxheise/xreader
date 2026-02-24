@@ -23,7 +23,7 @@
 #endif
 
 #include "config.h"
-#if ENABLE_EPUB
+#if ENABLE_EPUB || ENABLE_MARKDOWN
 #ifndef __EV_WEB_VIEW_H__
 #define __EV_WEB_VIEW_H__
 
@@ -84,10 +84,12 @@ void		ev_web_view_copy				   (EvWebView  *webview);
 gboolean     ev_web_view_zoom_in               (EvWebView *webview);
 gboolean     ev_web_view_zoom_out              (EvWebView *webview);
 gboolean     ev_web_view_zoom_reset            (EvWebView *webview);
+gboolean     ev_web_view_can_zoom_in           (EvWebView *webview);
+gboolean     ev_web_view_can_zoom_out          (EvWebView *webview);
 
 /*For safe replacement by an EvView*/
 void       ev_web_view_disconnect_handlers    (EvWebView  *webview);
 G_END_DECLS
 
 #endif /* __EV_WEB_VIEW_H__ */
-#endif /* ENABLE_EPUB */
+#endif /* ENABLE_EPUB || ENABLE_MARKDOWN */

@@ -23,6 +23,11 @@ option('epub',
     value: true,
     description: 'Support for the epub backend'
 )
+option('markdown',
+    type: 'boolean',
+    value: true,
+    description: 'Support for the markdown backend'
+)
 option('pdf',
     type: 'boolean',
     value: true,

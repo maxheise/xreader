@@ -76,7 +76,7 @@ libview_deps = [
     math,
 ]
 
-if get_option('epub')
+if get_option('epub') or get_option('markdown')
    libview_deps += webkit
 endif
 
