@@ -1167,8 +1167,13 @@ markdown_store_results (MarkdownDocument *md,
 
 	{
 		gchar *dirpath = g_path_get_dirname (filename);
-		md->base_dir = g_filename_to_uri (dirpath,
-		                                   NULL, NULL);
+		gchar *dir_uri = g_filename_to_uri (dirpath,
+		                                     NULL, NULL);
+		/* Trailing slash required for WebKit to resolve
+		 * relative URLs against this directory, not its
+		 * parent.  g_filename_to_uri() does not add one. */
+		md->base_dir = g_strconcat (dir_uri, "/", NULL);
+		g_free (dir_uri);
 		g_free (dirpath);
 	}
 
