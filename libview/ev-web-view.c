@@ -190,17 +190,32 @@ on_decide_policy (WebKitWebView           *web_view,
 		request = webkit_navigation_action_get_request (action);
 		uri = webkit_uri_request_get_uri (request);
 
-		/* Allow file:// navigation only.  Block data:
-		 * (no legitimate top-level navigation use case
-		 * for markdown/EPUB viewing) and all remote
-		 * schemes (http, https, ftp, etc.).  Subresource
-		 * data: URIs (inline images in CSS, etc.) are
-		 * still allowed by the resource-load-started
-		 * handler. */
-		if (!g_str_has_prefix (uri, "file://")) {
-			webkit_policy_decision_ignore (decision);
-			return TRUE;
+		/* Allow file:// navigation (EPUB uses temp dirs).
+		 *
+		 * Allow data: only for programmatic navigation
+		 * (WEBKIT_NAVIGATION_TYPE_OTHER), which is how
+		 * xreader loads markdown content and handles
+		 * sidebar heading clicks via
+		 * webkit_web_view_load_uri().  Block data: for
+		 * link-clicked navigation to prevent a crafted
+		 * document from navigating to an attacker-
+		 * controlled data: page.
+		 *
+		 * Block all remote schemes (http, https, ftp,
+		 * etc.) unconditionally. */
+		if (g_str_has_prefix (uri, "file://"))
+			return FALSE;
+
+		if (g_str_has_prefix (uri, "data:")) {
+			WebKitNavigationType nav_type =
+				webkit_navigation_action_get_navigation_type (
+					action);
+			if (nav_type == WEBKIT_NAVIGATION_TYPE_OTHER)
+				return FALSE;
 		}
+
+		webkit_policy_decision_ignore (decision);
+		return TRUE;
 	}
 	return FALSE;
 }
