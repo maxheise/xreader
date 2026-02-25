@@ -83,6 +83,62 @@ EV_BACKEND_REGISTER_WITH_CODE (MarkdownDocument, markdown_document,
 						markdown_document_document_links_iface_init);
 	} );
 
+/* --- Security Invariants ---
+ *
+ * The markdown backend relies on multiple defense layers
+ * to render untrusted content safely:
+ *
+ * 1. cmark-gfm SAFE mode (CMARK_OPT_SAFE) is the primary
+ *    defense against HTML injection.  It suppresses raw
+ *    HTML blocks and dangerous URIs in the markdown AST.
+ *
+ * 2. cmark-gfm tagfilter extension strips residual
+ *    dangerous HTML tags as a backup layer.
+ *
+ * 3. JavaScript is disabled in the WebKit settings
+ *    (ev-web-view.c), preventing script execution even
+ *    if injection bypasses layers 1-2.
+ *
+ * 4. Content Security Policy meta tag (F4) restricts
+ *    subresource origins: only file: and data: for
+ *    images/fonts/media, 'unsafe-inline' for embedded
+ *    CSS, and 'none' for scripts/objects/connections.
+ *
+ * 5. resource-load-started handler (F1 in ev-web-view.c)
+ *    blocks remote subresource loads at the WebKit layer,
+ *    providing defense-in-depth behind CSP.
+ *
+ * 6. Ephemeral WebKit context (F6 in ev-web-view.c)
+ *    prevents cookies, caches, and local storage from
+ *    persisting across sessions.
+ *
+ * 7. WebKit process sandbox (F10 in ev-web-view.c)
+ *    provides OS-level isolation for the rendering
+ *    subprocess.
+ *
+ * cmark-gfm version note (F3):
+ *   The current dependency has no version floor.  The
+ *   security-recommended minimum is 0.29.0.gfm.10
+ *   which includes fixes for CVE-2022-24724 and
+ *   CVE-2023-24824 (heap corruption).  Patching
+ *   cmark-gfm to a safe version is the responsibility
+ *   of the Linux distribution's package maintainers,
+ *   not this project.
+ *
+ * File size limit note (F8):
+ *   MD_MAX_FILE_SIZE is 256 MiB, which is generous for
+ *   an interactive viewer.  The security assessment
+ *   recommended 10-50 MiB, but 256 MiB was kept per
+ *   project decision to avoid rejecting legitimate
+ *   large documents.
+ *
+ * SVG data URI note (V6):
+ *   cmark-gfm SAFE mode blocks data:image/svg+xml in
+ *   image tags.  This is an implicit dependency on
+ *   cmark-gfm behavior; if a future version relaxes
+ *   this filtering, SVG-based XSS could re-emerge.
+ */
+
 /* --- Named Constants --- */
 
 /* Thumbnail reference dimensions in pixels, matching the

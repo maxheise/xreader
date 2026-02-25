@@ -123,6 +123,13 @@ endif
 
 # Markdown backend
 if get_option('markdown')
+    # Security note: cmark-gfm >= 0.29.0.gfm.10 recommended
+    # to include fixes for CVE-2022-24724 (heap corruption)
+    # and CVE-2023-24824 (heap buffer write).  Patching
+    # cmark-gfm to a safe version is the responsibility of
+    # the Linux distribution's package maintainers.  No
+    # version floor enforced here because the distro package
+    # may predate the recommended minimum.
     cmark_gfm_dep = dependency('libcmark-gfm', required: true)
     backend_subdirs += 'markdown'
     xreader_mime_types += 'text/markdown;text/x-markdown;'
