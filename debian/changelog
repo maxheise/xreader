@@ -1,3 +1,13 @@
+xreader (4.6.4~local4) zena; urgency=medium
+
+  * Fix sidebar heading scroll for markdown documents:
+    - Use scrollIntoView() via privileged JS API instead of load_uri()
+    - Temporarily enables JS engine; CSP and markup setting prevent abuse
+  * Fix local image loading in markdown documents:
+    - Append trailing slash to base URI for correct relative URL resolution
+
+ -- Maximilian Heise <7600641+maxheise@users.noreply.github.com>  Wed, 25 Feb 2026 14:30:34 +0100
+
 xreader (4.6.4~local3) zena; urgency=medium
 
   * Security hardening for WebKit rendering layer:
