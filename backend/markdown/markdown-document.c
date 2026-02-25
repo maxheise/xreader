@@ -283,6 +283,23 @@ markdown_build_html_document (const char *html_fragment,
 		"<meta name=\"viewport\" "
 		"content=\"width=device-width, "
 		"initial-scale=1\">\n"
+		/* F4: Content Security Policy restricts
+		 * subresource origins.  style-src
+		 * 'unsafe-inline' is required because CSS
+		 * is embedded via <style> tags.  script-src
+		 * 'none' blocks all scripts even if
+		 * JavaScript were somehow re-enabled. */
+		"<meta http-equiv=\"Content-Security-Policy\" "
+		"content=\""
+		"default-src 'none'; "
+		"img-src file: data:; "
+		"style-src 'unsafe-inline'; "
+		"font-src file: data:; "
+		"media-src file: data:; "
+		"script-src 'none'; "
+		"object-src 'none'; "
+		"connect-src 'none';"
+		"\">\n"
 		"<style>\n%s\n%s\n"
 		"body { max-width: %s; }\n"
 		"</style>\n"
@@ -554,10 +571,16 @@ inject_anchor_cb (const GMatchInfo *match_info,
 	gchar *slug = make_unique_slug (anchor_counts,
 	                                content);
 
+	/* F5: Escape the slug before embedding in the
+	 * id attribute to prevent HTML injection through
+	 * crafted heading text. */
+	gchar *escaped_slug = g_markup_escape_text (slug, -1);
+
 	g_string_append_printf (result,
 		"<h%s id=\"%s\">%s</h%s>",
-		level, slug, content, level);
+		level, escaped_slug, content, level);
 
+	g_free (escaped_slug);
 	g_free (slug);
 	g_free (content);
 	g_free (level);
