@@ -190,13 +190,45 @@ on_decide_policy (WebKitWebView           *web_view,
 		request = webkit_navigation_action_get_request (action);
 		uri = webkit_uri_request_get_uri (request);
 
-		if (!g_str_has_prefix (uri, "file://") &&
-		    !g_str_has_prefix (uri, "data:")) {
+		/* Allow file:// navigation only.  Block data:
+		 * (no legitimate top-level navigation use case
+		 * for markdown/EPUB viewing) and all remote
+		 * schemes (http, https, ftp, etc.).  Subresource
+		 * data: URIs (inline images in CSS, etc.) are
+		 * still allowed by the resource-load-started
+		 * handler. */
+		if (!g_str_has_prefix (uri, "file://")) {
 			webkit_policy_decision_ignore (decision);
 			return TRUE;
 		}
 	}
 	return FALSE;
+}
+
+/*
+ * on_resource_load_started:
+ *
+ * Defense-in-depth filter for subresource loads.
+ * Allows file://, data:, and about: URIs.  Redirects
+ * everything else (http, https, ftp, etc.) to
+ * about:blank, preventing remote subresource loading.
+ * CSP meta tag (F4 in markdown-document.c) is the
+ * primary defense; this handler is a backup layer.
+ */
+static void
+on_resource_load_started (WebKitWebView     *web_view,
+                          WebKitWebResource *resource,
+                          WebKitURIRequest  *request,
+                          gpointer           user_data)
+{
+	const gchar *uri = webkit_uri_request_get_uri (request);
+
+	if (g_str_has_prefix (uri, "file://") ||
+	    g_str_has_prefix (uri, "data:") ||
+	    g_str_has_prefix (uri, "about:"))
+		return;
+
+	webkit_uri_request_set_uri (request, "about:blank");
 }
 
 static void
@@ -214,8 +246,22 @@ ev_web_view_init (EvWebView *webview)
 	webkit_settings_set_enable_javascript_markup (
 		settings, FALSE);
 
+	/* F7: Disable WebKit features that have no
+	 * legitimate use in a document viewer.  Reduces
+	 * the attack surface exposed to untrusted content. */
+	webkit_settings_set_enable_plugins (settings, FALSE);
+	webkit_settings_set_enable_webgl (settings, FALSE);
+	webkit_settings_set_enable_hyperlink_auditing (
+		settings, FALSE);
+	webkit_settings_set_enable_dns_prefetching (
+		settings, FALSE);
+	webkit_settings_set_enable_html5_local_storage (
+		settings, FALSE);
+
 	g_signal_connect (webview, "decide-policy",
 		G_CALLBACK (on_decide_policy), NULL);
+	g_signal_connect (webview, "resource-load-started",
+		G_CALLBACK (on_resource_load_started), NULL);
 
 	webview->current_page = 0;
 
@@ -293,8 +339,25 @@ GtkWidget*
 ev_web_view_new (void)
 {
 	GtkWidget *webview;
+	WebKitWebsiteDataManager *data_mgr;
+	WebKitWebContext *ctx;
 
-	webview = g_object_new (EV_TYPE_WEB_VIEW, NULL);
+	/* F6: Ephemeral data manager prevents persistent
+	 * state (cookies, caches, local storage) from
+	 * surviving across sessions.
+	 * F10: Sandbox provides OS-level process isolation
+	 * for the WebKit rendering subprocess. */
+	data_mgr = webkit_website_data_manager_new_ephemeral ();
+	ctx = webkit_web_context_new_with_website_data_manager (
+		data_mgr);
+	webkit_web_context_set_sandbox_enabled (ctx, TRUE);
+
+	webview = g_object_new (EV_TYPE_WEB_VIEW,
+	                        "web-context", ctx,
+	                        NULL);
+
+	g_object_unref (ctx);
+	g_object_unref (data_mgr);
 
 		EV_WEB_VIEW(webview)->findcontroller = webkit_web_view_get_find_controller (WEBKIT_WEB_VIEW(webview));
 		EV_WEB_VIEW(webview)->findoptions = webkit_find_controller_get_options (EV_WEB_VIEW(webview)->findcontroller);
