@@ -1,3 +1,20 @@
+xreader (4.6.4~local6) zena; urgency=medium
+
+  * Add proper debug logging infrastructure to markdown backend
+    - G_LOG_DOMAIN for XreaderMarkdown and XreaderWebView
+    - Convert temporary FIXME g_printerr to permanent g_debug
+    - Security measure instrumentation (F1-F10, V1-V4)
+    - Pipeline debug: file read, cmark parse, HTML render, TOC
+  * Investigate F7 settings init order (WEBKIT_IS_SETTINGS failures)
+
+ -- Maximilian Heise <7600641+maxheise@users.noreply.github.com>  Sun, 01 Mar 2026 16:07:47 +0100
+
+xreader (4.6.4~local5) zena; urgency=medium
+
+  * Debug instrumentation for local image loading investigation (B2)
+
+ -- Maximilian Heise <7600641+maxheise@users.noreply.github.com>  Sat, 01 Mar 2026 12:00:00 +0100
+
 xreader (4.6.4~local4) zena; urgency=medium
 
   * Fix sidebar heading scroll for markdown documents:
