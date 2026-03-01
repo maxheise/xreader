@@ -21,6 +21,8 @@
  * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301, USA.
  */
 
+#define G_LOG_DOMAIN "XreaderMarkdown"
+
 #include "markdown-document.h"
 #include "ev-document-thumbnails.h"
 #include "ev-document-find.h"
@@ -368,6 +370,10 @@ markdown_build_html_document (const char *html_fragment,
 		html_fragment);
 
 	g_free (max_width);
+
+	g_debug ("CSP meta tag injected");
+	g_debug ("html document built: fragment_len=%zu night_mode=%d",
+		 strlen (html_fragment), night_mode);
 	return html;
 }
 
@@ -631,6 +637,7 @@ inject_anchor_cb (const GMatchInfo *match_info,
 	 * id attribute to prevent HTML injection through
 	 * crafted heading text. */
 	gchar *escaped_slug = g_markup_escape_text (slug, -1);
+	g_debug ("slug escaped: raw=%s escaped=%s", slug, escaped_slug);
 
 	g_string_append_printf (result,
 		"<h%s id=\"%s\">%s</h%s>",
@@ -714,6 +721,14 @@ get_cmark_options (void)
 
 	g_object_unref (settings);
 	/* NEVER set CMARK_OPT_UNSAFE */
+	g_debug ("cmark opts=0x%x (VALIDATE_UTF8%s%s%s%s%s%s, no UNSAFE)",
+		 opts,
+		 (opts & CMARK_OPT_HARDBREAKS) ? " HARDBREAKS" : "",
+		 (opts & CMARK_OPT_SMART) ? " SMART" : "",
+		 (opts & CMARK_OPT_FOOTNOTES) ? " FOOTNOTES" : "",
+		 (opts & CMARK_OPT_STRIKETHROUGH_DOUBLE_TILDE) ? " STRIKETHROUGH_DOUBLE_TILDE" : "",
+		 (opts & CMARK_OPT_TABLE_PREFER_STYLE_ATTRIBUTES) ? " TABLE_STYLE" : "",
+		 (opts & CMARK_OPT_GITHUB_PRE_LANG) ? " GITHUB_PRE_LANG" : "");
 	return opts;
 }
 
@@ -753,6 +768,8 @@ replace_null_bytes (gchar *data,
 		}
 	}
 
+	g_debug ("null bytes replaced: %zu found in %zu bytes",
+		 null_count, len);
 	*length = new_len;
 	return cleaned;
 }
@@ -959,15 +976,20 @@ markdown_read_file (const char  *uri,
 	 * portable stat wrapper (handles Windows/POSIX). */
 	{
 		GStatBuf st;
-		if (g_stat (filename, &st) == 0 &&
-		    st.st_size > MD_MAX_FILE_SIZE) {
-			g_set_error (error, EV_DOCUMENT_ERROR,
-			             EV_DOCUMENT_ERROR_INVALID,
-			             "Markdown file exceeds "
-			             "maximum size (%d MiB)",
-			             MD_MAX_FILE_SIZE / (1024 * 1024));
-			g_free (filename);
-			return FALSE;
+		if (g_stat (filename, &st) == 0) {
+			g_debug ("file size check: %" G_GINT64_FORMAT " bytes (limit %d)",
+				 (gint64) st.st_size, MD_MAX_FILE_SIZE);
+			if (st.st_size > MD_MAX_FILE_SIZE) {
+				g_warning ("file rejected: size %" G_GINT64_FORMAT " exceeds limit %d",
+					   (gint64) st.st_size, MD_MAX_FILE_SIZE);
+				g_set_error (error, EV_DOCUMENT_ERROR,
+				             EV_DOCUMENT_ERROR_INVALID,
+				             "Markdown file exceeds "
+				             "maximum size (%d MiB)",
+				             MD_MAX_FILE_SIZE / (1024 * 1024));
+				g_free (filename);
+				return FALSE;
+			}
 		}
 	}
 
@@ -982,6 +1004,8 @@ markdown_read_file (const char  *uri,
 	 * g_file_get_contents() length may differ from stat
 	 * for special files or race conditions */
 	if (raw_length > (gsize) MD_MAX_FILE_SIZE) {
+		g_warning ("file rejected: size %" G_GINT64_FORMAT " exceeds limit %d",
+			   (gint64) raw_length, MD_MAX_FILE_SIZE);
 		g_set_error (error, EV_DOCUMENT_ERROR,
 		             EV_DOCUMENT_ERROR_INVALID,
 		             "Markdown file exceeds "
@@ -1079,6 +1103,7 @@ markdown_parse_and_render (const gchar  *md_text,
 			}
 		}
 	}
+	g_debug ("extensions: table strikethrough autolink tagfilter tasklist");
 
 	/* Step 7: Feed markdown text and finish parsing */
 	cmark_parser_feed (parser, md_text, md_len);
@@ -1091,6 +1116,8 @@ markdown_parse_and_render (const gchar  *md_text,
 		return FALSE;
 	}
 
+	g_debug ("cmark parse complete: input %zu bytes", md_len);
+
 	/* Get extensions list for render calls */
 	extensions = cmark_parser_get_syntax_extensions (
 		parser);
@@ -1100,6 +1127,8 @@ markdown_parse_and_render (const gchar  *md_text,
 	 * not g_free(). Safe mode is the default (strips
 	 * <script>, <iframe>, etc.). */
 	*out_html = cmark_render_html (ast, opts, extensions);
+	g_debug ("html rendered: %zu bytes",
+		 *out_html ? strlen (*out_html) : 0);
 
 	/* Step 9: Render AST to plain text for search.
 	 * Width=0 means no line wrapping. */
@@ -1176,12 +1205,16 @@ markdown_store_results (MarkdownDocument *md,
 		g_free (dir_uri);
 		g_free (dirpath);
 	}
+	g_debug ("base_dir=%s", md->base_dir);
 
 	/* Step 13: Check for headings and build TOC */
 	md->has_headings = ast_has_headings (md->ast_root);
 	if (md->has_headings) {
 		md->links_model = build_links_model (
 			md->ast_root, md->anchor_counts);
+		g_debug ("TOC built: %d headings",
+			 gtk_tree_model_iter_n_children (
+				 GTK_TREE_MODEL (md->links_model), NULL));
 	}
 }
 
@@ -1257,6 +1290,8 @@ markdown_document_get_page (EvDocument *document,
 			G_OBJECT (page), "base-uri",
 			g_strdup (md->base_dir), g_free);
 	}
+	g_debug ("page base-uri=%s",
+		 md->base_dir ? md->base_dir : "(null)");
 
 	return page;
 }

@@ -21,6 +21,7 @@
 #include "config.h"
 
 #if ENABLE_EPUB || ENABLE_MARKDOWN
+#define G_LOG_DOMAIN "XreaderWebView"
 #include <glib/gi18n-lib.h>
 #include <gtk/gtk.h>
 #include <stdlib.h>
@@ -111,6 +112,9 @@ ev_web_view_load_page_content (EvWebView *webview,
 	const gchar *base_uri =
 		g_object_get_data (G_OBJECT (page),
 		                   EV_WEB_VIEW_PAGE_BASE_URI);
+	g_debug ("load_page_content: base_uri=%s html_len=%zu",
+		 base_uri ? base_uri : "(null)",
+		 page->backend_page ? strlen ((gchar *)page->backend_page) : 0);
 	if (base_uri) {
 		webkit_web_view_load_html (
 			WEBKIT_WEB_VIEW (webview),
@@ -190,6 +194,8 @@ on_decide_policy (WebKitWebView           *web_view,
 		request = webkit_navigation_action_get_request (action);
 		uri = webkit_uri_request_get_uri (request);
 
+		g_debug ("policy decision: type=%d uri=%s", type, uri);
+
 		/* Allow file:// navigation (EPUB uses temp dirs).
 		 *
 		 * Allow data: only for programmatic navigation
@@ -203,21 +209,50 @@ on_decide_policy (WebKitWebView           *web_view,
 		 *
 		 * Block all remote schemes (http, https, ftp,
 		 * etc.) unconditionally. */
-		if (g_str_has_prefix (uri, "file://"))
+		if (g_str_has_prefix (uri, "file://")) {
+			g_debug ("policy: uri=%s action=allow", uri);
 			return FALSE;
+		}
 
 		if (g_str_has_prefix (uri, "data:")) {
 			WebKitNavigationType nav_type =
 				webkit_navigation_action_get_navigation_type (
 					action);
-			if (nav_type == WEBKIT_NAVIGATION_TYPE_OTHER)
+			if (nav_type == WEBKIT_NAVIGATION_TYPE_OTHER) {
+				g_debug ("policy: uri=%s action=allow", uri);
 				return FALSE;
+			}
 		}
 
+		g_debug ("policy: uri=%s action=block", uri);
 		webkit_policy_decision_ignore (decision);
 		return TRUE;
 	}
 	return FALSE;
+}
+
+static void
+on_resource_failed (WebKitWebResource *resource,
+		    GError            *error,
+		    gpointer           user_data)
+{
+	g_debug ("resource failed: uri=%s error=%s",
+		 webkit_web_resource_get_uri (resource),
+		 error ? error->message : "(null)");
+}
+
+static void
+on_load_changed_log (WebKitWebView   *web_view,
+		     WebKitLoadEvent  event,
+		     gpointer         user_data)
+{
+	const gchar *names[] = {
+		"STARTED", "REDIRECTED",
+		"COMMITTED", "FINISHED"
+	};
+	g_debug ("load event: %s uri=%s",
+		 names[event],
+		 webkit_web_view_get_uri (web_view));
 }
 
 /*
@@ -238,45 +273,33 @@ on_resource_load_started (WebKitWebView     *web_view,
 {
 	const gchar *uri = webkit_uri_request_get_uri (request);
 
+	g_debug ("resource load: uri=%s", uri);
+
+	g_signal_connect (resource, "failed",
+			  G_CALLBACK (on_resource_failed), NULL);
+
 	if (g_str_has_prefix (uri, "file://") ||
 	    g_str_has_prefix (uri, "data:") ||
 	    g_str_has_prefix (uri, "about:"))
 		return;
 
+	g_debug ("resource blocked: uri=%s", uri);
 	webkit_uri_request_set_uri (request, "about:blank");
 }
 
 static void
 ev_web_view_init (EvWebView *webview)
 {
-	WebKitSettings *settings;
-
 	gtk_widget_set_can_focus (GTK_WIDGET (webview), TRUE);
 
 	gtk_widget_set_has_window (GTK_WIDGET (webview), TRUE);
-
-	settings = webkit_web_view_get_settings (
-		WEBKIT_WEB_VIEW (webview));
-	webkit_settings_set_enable_javascript (settings, FALSE);
-	webkit_settings_set_enable_javascript_markup (
-		settings, FALSE);
-
-	/* F7: Disable WebKit features that have no
-	 * legitimate use in a document viewer.  Reduces
-	 * the attack surface exposed to untrusted content. */
-	webkit_settings_set_enable_plugins (settings, FALSE);
-	webkit_settings_set_enable_webgl (settings, FALSE);
-	webkit_settings_set_enable_hyperlink_auditing (
-		settings, FALSE);
-	webkit_settings_set_enable_dns_prefetching (
-		settings, FALSE);
-	webkit_settings_set_enable_html5_local_storage (
-		settings, FALSE);
 
 	g_signal_connect (webview, "decide-policy",
 		G_CALLBACK (on_decide_policy), NULL);
 	g_signal_connect (webview, "resource-load-started",
 		G_CALLBACK (on_resource_load_started), NULL);
+	g_signal_connect (webview, "load-changed",
+		G_CALLBACK (on_load_changed_log), NULL);
 
 	webview->current_page = 0;
 
@@ -363,9 +386,11 @@ ev_web_view_new (void)
 	 * F10: Sandbox provides OS-level process isolation
 	 * for the WebKit rendering subprocess. */
 	data_mgr = webkit_website_data_manager_new_ephemeral ();
+	g_debug ("ephemeral data manager created");
 	ctx = webkit_web_context_new_with_website_data_manager (
 		data_mgr);
 	webkit_web_context_set_sandbox_enabled (ctx, TRUE);
+	g_debug ("sandbox enabled on web context");
 
 	webview = g_object_new (EV_TYPE_WEB_VIEW,
 	                        "web-context", ctx,
@@ -373,6 +398,62 @@ ev_web_view_new (void)
 
 	g_object_unref (ctx);
 	g_object_unref (data_mgr);
+
+	{
+		WebKitSettings *s = webkit_web_view_get_settings (
+			WEBKIT_WEB_VIEW (webview));
+		g_debug ("new: settings=%p valid=%d",
+			 (void *)s,
+			 s ? WEBKIT_IS_SETTINGS (s) : 0);
+		if (WEBKIT_IS_SETTINGS (s)) {
+			g_debug ("defaults: js=%d js_markup=%d "
+				 "plugins=%d webgl=%d "
+				 "hyperlink_audit=%d dns_prefetch=%d "
+				 "local_storage=%d",
+				 webkit_settings_get_enable_javascript (s),
+				 webkit_settings_get_enable_javascript_markup (s),
+				 webkit_settings_get_enable_plugins (s),
+				 webkit_settings_get_enable_webgl (s),
+				 webkit_settings_get_enable_hyperlink_auditing (s),
+				 webkit_settings_get_enable_dns_prefetching (s),
+				 webkit_settings_get_enable_html5_local_storage (s));
+		}
+	}
+
+	/* F7: Harden WebKit settings.  These calls MUST happen
+	 * here in _new(), not in _init(), because GObject's
+	 * initialization sequence runs _init() before the
+	 * parent WebKitWebView is constructed.  At _init()
+	 * time, webkit_web_view_get_settings() returns NULL.
+	 * See plan 00016 Phase 6 debug output for proof. */
+	{
+		WebKitSettings *settings = webkit_web_view_get_settings (
+			WEBKIT_WEB_VIEW (webview));
+
+		webkit_settings_set_enable_javascript (settings, FALSE);
+		webkit_settings_set_enable_javascript_markup (
+			settings, FALSE);
+		webkit_settings_set_enable_plugins (settings, FALSE);
+		webkit_settings_set_enable_webgl (settings, FALSE);
+		webkit_settings_set_enable_hyperlink_auditing (
+			settings, FALSE);
+		webkit_settings_set_enable_dns_prefetching (
+			settings, FALSE);
+		webkit_settings_set_enable_html5_local_storage (
+			settings, FALSE);
+
+		g_debug ("settings applied: js=%d js_markup=%d "
+			 "plugins=%d webgl=%d "
+			 "hyperlink_audit=%d dns_prefetch=%d "
+			 "local_storage=%d",
+			 webkit_settings_get_enable_javascript (settings),
+			 webkit_settings_get_enable_javascript_markup (settings),
+			 webkit_settings_get_enable_plugins (settings),
+			 webkit_settings_get_enable_webgl (settings),
+			 webkit_settings_get_enable_hyperlink_auditing (settings),
+			 webkit_settings_get_enable_dns_prefetching (settings),
+			 webkit_settings_get_enable_html5_local_storage (settings));
+	}
 
 		EV_WEB_VIEW(webview)->findcontroller = webkit_web_view_get_find_controller (WEBKIT_WEB_VIEW(webview));
 		EV_WEB_VIEW(webview)->findoptions = webkit_find_controller_get_options (EV_WEB_VIEW(webview)->findcontroller);
