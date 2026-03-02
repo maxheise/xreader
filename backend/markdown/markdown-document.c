@@ -178,7 +178,7 @@ EV_BACKEND_REGISTER_WITH_CODE (MarkdownDocument, markdown_document,
 #define MD_THUMB_TEXT_NIGHT_B 0.88
 
 /* Fallback body max-width if GSettings unavailable */
-#define MD_DEFAULT_MAX_WIDTH  "50em"
+#define MD_DEFAULT_MAX_WIDTH  "none"
 
 /* Maximum markdown file size (256 MiB) to prevent
  * memory exhaustion from pathologically large files */

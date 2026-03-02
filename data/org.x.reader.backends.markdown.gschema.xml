@@ -40,9 +40,9 @@
     </key>
 
     <key name="body-max-width" type="s">
-      <default>'90%'</default>
+      <default>'none'</default>
       <summary>Maximum width of the document body</summary>
-      <description>CSS max-width value for the body element. Use a percentage like '90%' for responsive width, a fixed value like '48em' or '800px' for a fixed content column, or 'none' for no limit. Default is '90%'.</description>
+      <description>CSS max-width value for the body element. Use a percentage like '90%' for responsive width, a fixed value like '48em' or '800px' for a fixed content column, or 'none' for no limit. Default is 'none'.</description>
     </key>
 
   </schema>
