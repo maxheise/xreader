@@ -47,6 +47,7 @@
 #define EPUB_MAX_FILE_COUNT         10000
 #define EPUB_READ_BUFFER_SIZE       8192
 #define EPUB_MAX_FILENAME_LENGTH    4096
+#define EPUB_MAX_NESTING_DEPTH      64
 
 typedef enum _xmlParseReturnType
 {
@@ -172,8 +173,14 @@ epub_document_check_hits(EvDocumentFind *document_find,
 	int count=0;
 	htmlNodePtr bodytag = htmltag->xmlChildrenNode;
 
-	while ( xmlStrcmp(bodytag->name,(xmlChar*)"body") ) {
+	while (bodytag != NULL &&
+	       xmlStrcmp (bodytag->name, (xmlChar *) "body"))
 		bodytag = bodytag->next;
+	if (bodytag == NULL) {
+		g_debug ("E8: no body tag in %s", filepath);
+		xmlFreeDoc (htmldoc);
+		g_free (filepath);
+		return 0;
 	}
 
 	xmlBufferPtr bodybuffer = xmlBufferCreate();
@@ -402,7 +409,8 @@ static void
 xml_parse_children_of_node  (xmlNodePtr parent,
                              xmlChar* parserfor,
                              xmlChar* attributename,
-                             xmlChar* attributevalue);
+                             xmlChar* attributevalue,
+                             guint depth);
 
 static gboolean
 xml_check_attribute_value   (xmlNode* node,
@@ -547,8 +555,7 @@ set_xml_root_node(xmlChar* rootname)
 	xmlroot = xmlDocGetRootElement(xmldocument);
 
 	if (xmlroot == NULL) {
-
-		xmlFreeDoc(xmldocument);
+		xml_free_doc ();
 		return FALSE;
 	}
 
@@ -601,7 +608,7 @@ xml_get_pointer_to_node(xmlChar* parserfor,
             }
         }
 
-        xml_parse_children_of_node(topchild , parserfor, attributename, attributevalue) ;
+        xml_parse_children_of_node(topchild , parserfor, attributename, attributevalue, 0) ;
 
         topchild = topchild->next ;
     }
@@ -613,8 +620,14 @@ static void
 xml_parse_children_of_node(xmlNodePtr parent,
                            xmlChar* parserfor,
                            xmlChar* attributename,
-                           xmlChar* attributevalue )
+                           xmlChar* attributevalue,
+                           guint depth)
 {
+    if (depth >= EPUB_MAX_NESTING_DEPTH) {
+        g_warning ("E9: XML nesting too deep, skipping");
+        return;
+    }
+
     xmlNodePtr child = parent->xmlChildrenNode ;
 
     while ( child != NULL )
@@ -640,7 +653,7 @@ xml_parse_children_of_node(xmlNodePtr parent,
             return ;
         }
 
-        xml_parse_children_of_node(child,parserfor,attributename,attributevalue) ;
+        xml_parse_children_of_node(child,parserfor,attributename,attributevalue,depth + 1) ;
         child = child->next ;
     }
 }
@@ -662,8 +675,9 @@ xml_check_attribute_value(xmlNode* node,
     {
          return TRUE ;
     }
-    else if ( !xmlStrcmp(( attributefromfile = xmlGetProp(node,attributename)),
-                           attributevalue) )
+    attributefromfile = xmlGetProp (node, attributename);
+    if (attributefromfile != NULL &&
+        !xmlStrcmp (attributefromfile, attributevalue))
     {
         xmlFree(attributefromfile);
         return TRUE ;
@@ -1198,7 +1212,7 @@ setup_document_content_list(const gchar* content_uri, GError** error,gchar *docu
     xmlretval = NULL ;
 
     /*Get first instance of itemref from the spine*/
-    xml_parse_children_of_node(spine,(xmlChar*)"itemref",NULL,NULL);
+    xml_parse_children_of_node(spine,(xmlChar*)"itemref",NULL,NULL,0);
 
     if ( xmlretval != NULL )
         itemrefptr = xmlretval ;
@@ -1228,7 +1242,7 @@ setup_document_content_list(const gchar* content_uri, GError** error,gchar *docu
                 break;
             }
             xmlretval=NULL ;
-            xml_parse_children_of_node(manifest,(xmlChar*)"item",(xmlChar*)"id",(xmlChar*)newnode->key);
+            xml_parse_children_of_node(manifest,(xmlChar*)"item",(xmlChar*)"id",(xmlChar*)newnode->key,0);
 
             if ( xmlretval != NULL )
             {
@@ -1340,6 +1354,11 @@ get_toc_file_name(gchar *containeruri)
 
 	xmlNodePtr manifest = xml_get_pointer_to_node((xmlChar*)"manifest",NULL,NULL);
 	xmlNodePtr spine = xml_get_pointer_to_node((xmlChar*)"spine",NULL,NULL);
+	if (spine == NULL) {
+		g_debug ("E8: no spine element in OPF");
+		xml_free_doc ();
+		return NULL;
+	}
 
 	xmlChar *ncx = xml_get_data_from_node(spine,XML_ATTRIBUTE,(xmlChar*)"toc");
 
@@ -1349,7 +1368,7 @@ get_toc_file_name(gchar *containeruri)
     }
 
 	xmlretval = NULL;
-	xml_parse_children_of_node(manifest,(xmlChar*)"item",(xmlChar*)"id",ncx);
+	xml_parse_children_of_node(manifest,(xmlChar*)"item",(xmlChar*)"id",ncx,0);
 
 	gchar* tocfilename = (gchar*)xml_get_data_from_node(xmlretval,XML_ATTRIBUTE,(xmlChar*)"href");
 	xml_free_doc();
@@ -1364,7 +1383,7 @@ epub_document_get_nav_file(gchar* containeruri)
     set_xml_root_node(NULL);
     xmlNodePtr manifest = xml_get_pointer_to_node((xmlChar*)"manifest",NULL,NULL);
     xmlretval = NULL;
-    xml_parse_children_of_node(manifest,(xmlChar*)"item",(xmlChar*)"properties",(xmlChar*)"nav");
+    xml_parse_children_of_node(manifest,(xmlChar*)"item",(xmlChar*)"properties",(xmlChar*)"nav",0);
 
     gchar *uri = (gchar*)xml_get_data_from_node(xmlretval,XML_ATTRIBUTE, (xmlChar*)"href");
 
@@ -1373,8 +1392,13 @@ epub_document_get_nav_file(gchar* containeruri)
 }
 
 static GList*
-get_child_list(xmlNodePtr ol,gchar* documentdir)
+get_child_list(xmlNodePtr ol,gchar* documentdir,guint depth)
 {
+    if (depth >= EPUB_MAX_NESTING_DEPTH) {
+        g_warning ("E9: nav list nesting too deep, skipping");
+        return NULL;
+    }
+
     GList *childlist = NULL;
     xmlNodePtr li = ol->xmlChildrenNode;
 
@@ -1406,7 +1430,7 @@ get_child_list(xmlNodePtr ol,gchar* documentdir)
                 childlist = g_list_prepend(childlist,newlinknode);
             }
             else if ( !xmlStrcmp(children->name,(xmlChar*)"ol")){
-                newlinknode->children = get_child_list(children,documentdir);
+                newlinknode->children = get_child_list(children,documentdir,depth + 1);
             }
 
 			children = children->next;
@@ -1433,7 +1457,7 @@ setup_index_from_navfile(gchar *tocpath)
     }
 
     xmlretval=NULL;
-    xml_parse_children_of_node(nav,(xmlChar*)"ol", NULL,NULL);
+    xml_parse_children_of_node(nav,(xmlChar*)"ol", NULL,NULL,0);
 	gchar *navdirend = g_strrstr(tocpath,"/");
 	gchar *navdir = g_malloc0(strlen(tocpath));
 	gchar *reader = tocpath;
@@ -1443,32 +1467,37 @@ setup_index_from_navfile(gchar *tocpath)
 		(*writer) = (*reader) ;
 		writer++;reader++;
 	}
-    index = get_child_list(xmlretval,navdir);
+    index = get_child_list(xmlretval,navdir,0);
 	g_free(navdir);
     xml_free_doc();
     return index;
 }
 
 static GList*
-setup_document_children(EpubDocument *epub_document,xmlNodePtr node)
+setup_document_children(EpubDocument *epub_document,xmlNodePtr node,guint depth)
 {
+    if (depth >= EPUB_MAX_NESTING_DEPTH) {
+        g_warning ("E9: navPoint nesting too deep, skipping");
+        return NULL;
+    }
+
     GList *index = NULL;
-    
+
     xmlretval = NULL;
-    xml_parse_children_of_node(node,(xmlChar*)"navPoint",NULL,NULL);
+    xml_parse_children_of_node(node,(xmlChar*)"navPoint",NULL,NULL,0);
     xmlNodePtr navPoint = xmlretval;
-    
+
     while(navPoint != NULL) {
-    
+
         if ( !xmlStrcmp(navPoint->name,(xmlChar*)"navPoint")) {
     		xmlretval = NULL;
-    		xml_parse_children_of_node(navPoint,(xmlChar*)"navLabel",NULL,NULL);
+    		xml_parse_children_of_node(navPoint,(xmlChar*)"navLabel",NULL,NULL,0);
     		xmlNodePtr navLabel = xmlretval;
     		xmlretval = NULL;
     		gchar *fragment=NULL;
     		GString *uri = NULL;
 
-    		xml_parse_children_of_node(navLabel,(xmlChar*)"text",NULL,NULL);
+    		xml_parse_children_of_node(navLabel,(xmlChar*)"text",NULL,NULL,0);
     		
             linknode *newnode = g_new0(linknode,1);
             newnode->linktext = NULL;
@@ -1481,7 +1510,7 @@ setup_document_children(EpubDocument *epub_document,xmlNodePtr node)
             }
            
             xmlretval = NULL;
-            xml_parse_children_of_node(navPoint,(xmlChar*)"content",NULL,NULL);
+            xml_parse_children_of_node(navPoint,(xmlChar*)"content",NULL,NULL,0);
             gchar *raw_src = (gchar*)xml_get_data_from_node(xmlretval,XML_ATTRIBUTE,(xmlChar*)"src");
 
             /* Split off fragment before path resolution.
@@ -1527,14 +1556,14 @@ setup_document_children(EpubDocument *epub_document,xmlNodePtr node)
             }
 
             newnode->pagelink = g_strdup(uri->str);
-            newnode->children = setup_document_children(epub_document, navPoint);
+            newnode->children = setup_document_children(epub_document, navPoint, depth + 1);
             g_string_free(uri,TRUE);
             index = g_list_prepend(index,newnode);
-        } 
+        }
 
         navPoint = navPoint->next;
     }
-    
+
     return g_list_reverse (index);
 }
 
@@ -1571,15 +1600,17 @@ setup_document_index(EpubDocument *epub_document,gchar *containeruri)
     set_xml_root_node((xmlChar*)"ncx");
 
 	xmlNodePtr docTitle = xml_get_pointer_to_node((xmlChar*)"docTitle",NULL,NULL);
-	xmlretval = NULL;
-	xml_parse_children_of_node(docTitle,(xmlChar*)"text",NULL,NULL);
+	if (docTitle != NULL) {
+		xmlretval = NULL;
+		xml_parse_children_of_node(docTitle,(xmlChar*)"text",NULL,NULL,0);
 
-	while (epub_document->docTitle == NULL && xmlretval != NULL) {
-		epub_document->docTitle = (gchar*)xml_get_data_from_node(xmlretval,XML_KEYWORD,NULL);
-		xmlretval = xmlretval->next;
+		while (epub_document->docTitle == NULL && xmlretval != NULL) {
+			epub_document->docTitle = (gchar*)xml_get_data_from_node(xmlretval,XML_KEYWORD,NULL);
+			xmlretval = xmlretval->next;
+		}
 	}
     xmlNodePtr navMap = xml_get_pointer_to_node((xmlChar*)"navMap",NULL,NULL);
-    index = setup_document_children (epub_document, navMap);
+    index = setup_document_children (epub_document, navMap, 0);
     
 	xml_free_doc();
     return index;
@@ -1700,7 +1731,7 @@ change_to_night_sheet(contentListNode *nodedata,gpointer user_data)
     xmlNodePtr head =xml_get_pointer_to_node((xmlChar*)"head",NULL,NULL);
 	gchar *class = NULL;
     xmlretval = NULL;
-    xml_parse_children_of_node(head,(xmlChar*)"link",(xmlChar*)"rel",(xmlChar*)"stylesheet");
+    xml_parse_children_of_node(head,(xmlChar*)"link",(xmlChar*)"rel",(xmlChar*)"stylesheet",0);
 
     xmlNodePtr day = xmlretval;
 	if ( (class = (gchar*)xml_get_data_from_node(day,XML_ATTRIBUTE,(xmlChar*)"class")) == NULL) {
@@ -1709,7 +1740,7 @@ change_to_night_sheet(contentListNode *nodedata,gpointer user_data)
 	g_free(class);
     xmlSetProp(day,(xmlChar*)"rel",(xmlChar*)"alternate stylesheet");
     xmlretval = NULL;
-    xml_parse_children_of_node(head,(xmlChar*)"link",(xmlChar*)"class",(xmlChar*)"night");
+    xml_parse_children_of_node(head,(xmlChar*)"link",(xmlChar*)"class",(xmlChar*)"night",0);
     xmlSetProp(xmlretval,(xmlChar*)"rel",(xmlChar*)"stylesheet");
     xmlSaveFormatFile (filename, xmldocument, 0);
     xml_free_doc();
@@ -1725,13 +1756,13 @@ change_to_day_sheet(contentListNode *nodedata,gpointer user_data)
     xmlNodePtr head =xml_get_pointer_to_node((xmlChar*)"head",NULL,NULL);
 
     xmlretval = NULL;
-    xml_parse_children_of_node(head,(xmlChar*)"link",(xmlChar*)"rel",(xmlChar*)"stylesheet");
+    xml_parse_children_of_node(head,(xmlChar*)"link",(xmlChar*)"rel",(xmlChar*)"stylesheet",0);
 
     xmlNodePtr day = xmlretval;
     xmlSetProp(day,(xmlChar*)"rel",(xmlChar*)"alternate stylesheet");
 
     xmlretval = NULL;
-    xml_parse_children_of_node(head,(xmlChar*)"link",(xmlChar*)"class",(xmlChar*)"day");
+    xml_parse_children_of_node(head,(xmlChar*)"link",(xmlChar*)"class",(xmlChar*)"day",0);
     xmlSetProp(xmlretval,(xmlChar*)"rel",(xmlChar*)"stylesheet");
     xmlSaveFormatFile (filename, xmldocument, 0);
     xml_free_doc();
@@ -1751,7 +1782,7 @@ epub_document_get_alternate_stylesheet(gchar *docuri)
 
     xmlretval = NULL;
 
-    xml_parse_children_of_node(head,(xmlChar*)"link",(xmlChar*)"class",(xmlChar*)"night");
+    xml_parse_children_of_node(head,(xmlChar*)"link",(xmlChar*)"class",(xmlChar*)"night",0);
 
     if (xmlretval != NULL) {
         return (gchar*)xml_get_data_from_node(xmlretval,XML_ATTRIBUTE,(xmlChar*)"href");
