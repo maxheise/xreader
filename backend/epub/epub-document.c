@@ -435,6 +435,89 @@ epub_parse_xml_file (const gchar *filename)
 	return xmlReadFile (filename, NULL, flags);
 }
 
+static gboolean
+epub_path_is_within_base (const gchar *path,
+			  const gchar *base_dir)
+{
+	gsize base_len;
+
+	if (path == NULL || base_dir == NULL)
+		return FALSE;
+
+	base_len = strlen (base_dir);
+
+	/* Strip trailing separator so /tmp/foo/ and
+	 * /tmp/foo are treated identically. */
+	while (base_len > 0 &&
+	       base_dir[base_len - 1] == G_DIR_SEPARATOR)
+		base_len--;
+
+	if (base_len == 0)
+		return FALSE;
+
+	if (strncmp (path, base_dir, base_len) != 0)
+		return FALSE;
+
+	/* Boundary: /base must not match /base_evil. */
+	if (path[base_len] == '\0' ||
+	    path[base_len] == G_DIR_SEPARATOR)
+		return TRUE;
+
+	return FALSE;
+}
+
+static gchar *
+epub_safe_resolve_path (const gchar *base_dir,
+			const gchar *relative_path)
+{
+	gchar *decoded = NULL;
+	gchar *canonical_base = NULL;
+	gchar *combined = NULL;
+	gchar *canonical_path = NULL;
+
+	if (base_dir == NULL || relative_path == NULL)
+		return NULL;
+
+	/* URL-decode to catch %2e%2e%2f traversal.
+	 * g_uri_unescape_string() rejects %00 (null
+	 * byte) by returning NULL.  Fallback to raw
+	 * string is safe (literal %00 is harmless). */
+	decoded = g_uri_unescape_string (relative_path, NULL);
+	if (decoded == NULL)
+		decoded = g_strdup (relative_path);
+
+	/* Reject absolute paths and URI schemes before
+	 * joining.  A malicious EPUB could embed
+	 * "/etc/passwd" or "file:///etc/passwd" in its
+	 * manifest. */
+	if (g_path_is_absolute (decoded) ||
+	    strstr (decoded, "://") != NULL) {
+		g_warning ("E4: path traversal blocked: "
+			   "absolute or scheme path '%s'",
+			   relative_path);
+		g_free (decoded);
+		return NULL;
+	}
+
+	canonical_base = g_canonicalize_filename (base_dir, NULL);
+	combined = g_build_filename (canonical_base, decoded, NULL);
+	canonical_path = g_canonicalize_filename (combined, NULL);
+
+	if (!epub_path_is_within_base (canonical_path,
+				       canonical_base)) {
+		g_warning ("E4: path traversal blocked: "
+			   "'%s' escapes '%s'",
+			   relative_path, canonical_base);
+		g_clear_pointer (&canonical_path, g_free);
+	}
+
+	g_free (combined);
+	g_free (canonical_base);
+	g_free (decoded);
+
+	return canonical_path;
+}
+
 /*
 **Functions to parse the xml files.
 **Open a XML document for reading
@@ -1011,12 +1094,18 @@ get_uri_to_content(const gchar* uri,GError ** error,EpubDocument *epub_document)
 		epub_document->documentdir = g_strdup(tmp_archive_dir);
 	}
 
-	GString *absolutepath = g_string_new(tmp_archive_dir);
-    g_string_append_printf(absolutepath,"/%s",relativepath);
-    g_free (relativepath);
+	gchar *absolutepath_str = epub_safe_resolve_path (
+		tmp_archive_dir, (gchar *) relativepath);
+	if (absolutepath_str == NULL) {
+		g_warning ("E4: skipping invalid OPF path");
+		xmlFree ((xmlChar *) relativepath);
+		xml_free_doc ();
+		return NULL;
+	}
+	xmlFree ((xmlChar *) relativepath);
 
-    gchar *content_uri = g_filename_to_uri(absolutepath->str,NULL,&err);
-    g_string_free(absolutepath,TRUE);
+    gchar *content_uri = g_filename_to_uri(absolutepath_str,NULL,&err);
+    g_free(absolutepath_str);
     if ( !content_uri )  {
         if (err) {
             g_propagate_error (error,err);
@@ -1149,17 +1238,29 @@ setup_document_content_list(const gchar* content_uri, GError** error,gchar *docu
             }
 
 
-            GString* absolutepath = g_string_new(documentdir);
             gchar *relativepath = (gchar*)xml_get_data_from_node(itemptr,XML_ATTRIBUTE,(xmlChar*)"href");
-            g_string_append_printf(absolutepath,"/%s",relativepath);
+            gchar *absolutepath_str = epub_safe_resolve_path (
+                documentdir, relativepath);
+            if (absolutepath_str == NULL) {
+                g_debug ("E4: skipping invalid content href");
+                xmlFree ((xmlChar *) relativepath);
+                g_free (newnode->key);
+                g_free (newnode);
+                itemrefptr = itemrefptr->next;
+                continue;
+            }
 
             // Handle the html extension (IssueID #266)
-           if (g_strrstr(relativepath, ".html") != NULL)
-                g_string_insert_c (absolutepath, absolutepath->len-4, 'x');
-            g_free (relativepath);
-            
-            newnode->value = g_filename_to_uri(absolutepath->str,NULL,&err);
-            g_string_free(absolutepath, TRUE);
+           if (g_strrstr(relativepath, ".html") != NULL) {
+                GString *tmp = g_string_new (absolutepath_str);
+                g_string_insert_c (tmp, tmp->len - 4, 'x');
+                g_free (absolutepath_str);
+                absolutepath_str = g_string_free (tmp, FALSE);
+           }
+            xmlFree ((xmlChar *) relativepath);
+
+            newnode->value = g_filename_to_uri(absolutepath_str,NULL,&err);
+            g_free(absolutepath_str);
 
             if ( newnode->value == NULL )
             {
@@ -1283,9 +1384,18 @@ get_child_list(xmlNodePtr ol,gchar* documentdir)
             if ( !xmlStrcmp(children->name,(xmlChar*)"a")) {
                 newlinknode->linktext = (gchar*)xml_get_data_from_node(children,XML_KEYWORD,NULL);
                 gchar* filename = (gchar*)xml_get_data_from_node(children,XML_ATTRIBUTE,(xmlChar*)"href");
-				gchar *filepath = g_strdup_printf("%s/%s",documentdir,filename);
+				gchar *filepath = epub_safe_resolve_path (
+					documentdir, (gchar *) filename);
+				if (filepath == NULL) {
+					g_debug ("E4: skipping invalid nav href");
+					xmlFree (filename);
+					g_free (newlinknode->linktext);
+					g_free (newlinknode);
+					newlinknode = NULL;
+					break;
+				}
 				newlinknode->pagelink = g_filename_to_uri(filepath,NULL,NULL);
-				g_free(filename);
+				xmlFree(filename);
 				g_free(filepath);
                 newlinknode->children = NULL;
                 childlist = g_list_prepend(childlist,newlinknode);
@@ -1350,9 +1460,8 @@ setup_document_children(EpubDocument *epub_document,xmlNodePtr node)
     		xml_parse_children_of_node(navPoint,(xmlChar*)"navLabel",NULL,NULL);
     		xmlNodePtr navLabel = xmlretval;
     		xmlretval = NULL;
-    		gchar *fragment=NULL,*end=NULL;
+    		gchar *fragment=NULL;
     		GString *uri = NULL;
-            GString *pagelink = NULL;
 
     		xml_parse_children_of_node(navLabel,(xmlChar*)"text",NULL,NULL);
     		
@@ -1368,34 +1477,48 @@ setup_document_children(EpubDocument *epub_document,xmlNodePtr node)
            
             xmlretval = NULL;
             xml_parse_children_of_node(navPoint,(xmlChar*)"content",NULL,NULL);
-            pagelink = g_string_new(epub_document->documentdir);
-            newnode->pagelink = (gchar*)xml_get_data_from_node(xmlretval,XML_ATTRIBUTE,(xmlChar*)"src");
-            g_string_append_printf(pagelink,"/%s",newnode->pagelink);
+            gchar *raw_src = (gchar*)xml_get_data_from_node(xmlretval,XML_ATTRIBUTE,(xmlChar*)"src");
 
-            xmlFree(newnode->pagelink);
-
-            gchar *escaped = g_strdup(pagelink->str);
-
-            //unescaping any special characters
-            pagelink->str = g_uri_unescape_string (escaped,NULL);
-            g_free(escaped);
-
-            // cut off fragment after '#', only in the last segment of path
-            if ((end = g_strrstr(pagelink->str,"#")) != NULL && (end > g_strrstr(pagelink->str,"/"))) {
-	            fragment = g_strdup(g_strrstr(pagelink->str,"#"));
-	            *end = '\0';
+            /* Split off fragment before path resolution.
+             * Only consider '#' after the last '/' to avoid
+             * false positives in directory names. */
+            gchar *hash = NULL;
+            if (raw_src != NULL)
+                hash = g_strrstr (raw_src, "#");
+            if (hash != NULL && g_strrstr (raw_src, "/") != NULL &&
+                hash < g_strrstr (raw_src, "/"))
+                hash = NULL;
+            if (hash != NULL) {
+                fragment = g_strdup (hash);
+                *hash = '\0';
             }
-            
-            uri = g_string_new(g_filename_to_uri(pagelink->str,NULL,NULL));
-            
+
+            gchar *safe_link = epub_safe_resolve_path (
+                epub_document->documentdir,
+                (gchar *) raw_src);
+            xmlFree ((xmlChar *) raw_src);
+
+            if (safe_link == NULL) {
+                g_debug ("E4: skipping invalid navPoint src");
+                g_free (newnode->linktext);
+                g_free (fragment);
+                g_free (newnode);
+                fragment = NULL;
+                navPoint = navPoint->next;
+                continue;
+            }
+
+            uri = g_string_new(g_filename_to_uri(safe_link,NULL,NULL));
+            g_free (safe_link);
+
             // handle the html extension (IssueID #266)
             if (g_strrstr(uri->str, ".html") != NULL)
                 g_string_insert_c (uri, uri->len-4, 'x');
-                
-            g_string_free(pagelink,TRUE);
 
             if (fragment) {
 	            g_string_append(uri,fragment);
+	            g_free (fragment);
+	            fragment = NULL;
             }
 
             newnode->pagelink = g_strdup(uri->str);
@@ -1808,10 +1931,18 @@ epub_document_add_mathJax(gchar* containeruri,gchar* documentdir)
 		if (mathml != NULL &&
 		    !xmlStrcmp(mathml, (xmlChar*)"mathml") ) {
 			gchar *href = (gchar*)xml_get_data_from_node(item, XML_ATTRIBUTE, (xmlChar*)"href");
-			gchar *filename = g_strdup_printf("%s/%s",documentdir,href);
+			gchar *filename = epub_safe_resolve_path (
+				documentdir, (gchar *) href);
+			if (filename == NULL) {
+				g_debug ("E4: skipping invalid MathJax href");
+				xmlFree (href);
+				g_free (mathml);
+				item = item->next;
+				continue;
+			}
 
 			add_mathjax_script_node_to_file(filename,nodedata);
-			g_free(href);
+			xmlFree(href);
 			g_free(filename);
 		}
 		g_free(mathml);
