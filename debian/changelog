@@ -1,3 +1,20 @@
+xreader (4.6.4~local7) zena; urgency=medium
+
+  * Fix markdown body width default (50em -> none)
+  * Harden EPUB backend security (E1-E10):
+    - E1: Replace xmlParseFile with safe XML/HTML parsers (NONET)
+    - E2: Fix signed/unsigned extraction bug, add size/count limits
+    - E3: Fix heap buffer overflow in directory path copy
+    - E4: Add path traversal protection at 5 manifest path sites
+    - E5: Fix MathJax NULL dereference and memory leaks
+    - E6: Dynamic zip entry filename allocation with length cap
+    - E7: Fix xmlChar allocator mismatch and error path leaks
+    - E8: NULL dereference guards for malformed documents
+    - E9: Recursion depth limit (64) for nested XML/navPoints
+    - E10: Use-after-free fix in set_xml_root_node
+
+ -- Maximilian Heise <7600641+maxheise@users.noreply.github.com>  Mon, 02 Mar 2026 21:35:10 +0100
+
 xreader (4.6.4~local6) zena; urgency=medium
 
   * Add proper debug logging infrastructure to markdown backend
