@@ -20,6 +20,8 @@
  * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301, USA.
  */
 
+#define G_LOG_DOMAIN "XreaderEpub"
+
 #include "epub-document.h"
 #include "ev-file-helpers.h"
 #include "unzip.h"
@@ -40,6 +42,11 @@
 
 /*For strcasestr(),strstr()*/
 #include <string.h>
+
+#define EPUB_MAX_UNCOMPRESSED_SIZE  (512 * 1024 * 1024)
+#define EPUB_MAX_FILE_COUNT         10000
+#define EPUB_READ_BUFFER_SIZE       8192
+#define EPUB_MAX_FILENAME_LENGTH    4096
 
 typedef enum _xmlParseReturnType
 {
@@ -147,7 +154,8 @@ epub_document_check_hits(EvDocumentFind *document_find,
                          gboolean        case_sensitive)
 {
 	gchar *filepath = g_filename_from_uri((gchar*)page->backend_page,NULL,NULL);
-	htmlDocPtr htmldoc =  xmlParseFile(filepath);
+	htmlDocPtr htmldoc = htmlReadFile (filepath, NULL,
+					    HTML_PARSE_NONET | HTML_PARSE_NOBLANKS);
 	
 	if (htmldoc == NULL) {
 		g_free (filepath);
@@ -417,6 +425,16 @@ static xmlDocPtr    xmldocument ;
 static xmlNodePtr   xmlroot ;
 static xmlNodePtr   xmlretval ;
 
+static xmlDocPtr
+epub_parse_xml_file (const gchar *filename)
+{
+	int flags = XML_PARSE_NONET
+	          | XML_PARSE_NOBLANKS;
+
+	g_debug ("E1: using xmlReadFile with NONET for %s", filename);
+	return xmlReadFile (filename, NULL, flags);
+}
+
 /*
 **Functions to parse the xml files.
 **Open a XML document for reading
@@ -424,7 +442,7 @@ static xmlNodePtr   xmlretval ;
 static gboolean
 open_xml_document ( const gchar* filename )
 {
-	xmldocument = xmlParseFile(filename);
+	xmldocument = epub_parse_xml_file (filename);
 
 	if ( xmldocument == NULL )
 	{
@@ -625,12 +643,11 @@ check_mime_type(const gchar* uri,GError** error)
 }
 
 static gboolean
-extract_one_file(EpubDocument* epub_document, GFile *tmp_gfile, GError ** error)
+extract_one_file(EpubDocument* epub_document, GFile *tmp_gfile,
+		 gsize *total_extracted, GError ** error)
 {
     GFile * outfile ;
-    gsize writesize = 0;
     GString * gfilepath ;
-    unz_file_info64 info ;
     gchar* directory;
 	GString* dir_create;
     GFileOutputStream * outstream ;
@@ -642,8 +659,35 @@ extract_one_file(EpubDocument* epub_document, GFile *tmp_gfile, GError ** error)
 
     gboolean result = TRUE;
 
-    gpointer currentfilename = g_malloc0(512);
-    unzGetCurrentFileInfo64(epub_document->epubDocument,&info,currentfilename,512,NULL,0,NULL,0) ;
+	unz_file_info64 file_info;
+	int uret;
+
+	uret = unzGetCurrentFileInfo64 (epub_document->epubDocument,
+					&file_info, NULL, 0,
+					NULL, 0, NULL, 0);
+	if (uret != UNZ_OK) {
+		g_warning ("E6: cannot read zip entry info");
+		return FALSE;
+	}
+	if (file_info.size_filename > EPUB_MAX_FILENAME_LENGTH) {
+		g_warning ("E6: zip entry filename too long (%lu bytes)",
+			   (unsigned long) file_info.size_filename);
+		return FALSE;
+	}
+
+	g_debug ("E6: zip entry filename length %lu, allocated dynamically",
+		 (unsigned long) file_info.size_filename);
+
+	gpointer currentfilename = g_malloc0 (file_info.size_filename + 1);
+	uret = unzGetCurrentFileInfo64 (epub_document->epubDocument,
+					&file_info, currentfilename,
+					file_info.size_filename + 1,
+					NULL, 0, NULL, 0);
+	if (uret != UNZ_OK) {
+		g_free (currentfilename);
+		g_warning ("E6: cannot read zip entry filename");
+		return FALSE;
+	}
     directory = g_strrstr(currentfilename,"/") ;
 
     if ( directory != NULL )
@@ -699,22 +743,66 @@ extract_one_file(EpubDocument* epub_document, GFile *tmp_gfile, GError ** error)
     }
 
     outstream = g_file_create(outfile,G_FILE_CREATE_PRIVATE,NULL,error);
-    gpointer buffer = g_malloc0(512);
-    while ( (writesize = unzReadCurrentFile(epub_document->epubDocument,buffer,512) ) != 0 )
-    {
-        if ( g_output_stream_write((GOutputStream*)outstream,buffer,writesize,NULL,error) == -1 )
-        {
-            result = FALSE;
-            break;
-        }
-    }
-    g_free(buffer);
+
+	gssize read_count;
+	guchar *buffer = g_malloc0 (EPUB_READ_BUFFER_SIZE);
+
+	while ((read_count = unzReadCurrentFile (
+			epub_document->epubDocument,
+			buffer, EPUB_READ_BUFFER_SIZE)) > 0)
+	{
+		if (*total_extracted >
+		    EPUB_MAX_UNCOMPRESSED_SIZE - (gsize) read_count)
+		{
+			g_set_error_literal (error,
+					     EV_DOCUMENT_ERROR,
+					     EV_DOCUMENT_ERROR_INVALID,
+					     "epub file is too large");
+			g_debug ("E2: extraction size limit reached (%zu bytes)",
+				 *total_extracted);
+			result = FALSE;
+			break;
+		}
+		*total_extracted += (gsize) read_count;
+
+		if (!g_output_stream_write_all (
+			    G_OUTPUT_STREAM (outstream),
+			    buffer, (gsize) read_count,
+			    NULL, NULL, error))
+		{
+			result = FALSE;
+			break;
+		}
+	}
+
+	if (read_count < 0) {
+		if (error != NULL && *error == NULL)
+			g_set_error_literal (error,
+					     EV_DOCUMENT_ERROR,
+					     EV_DOCUMENT_ERROR_INVALID,
+					     "could not extract archive");
+		g_debug ("E2: unzReadCurrentFile returned error %zd", read_count);
+		result = FALSE;
+	}
+
+	g_free (buffer);
+
     g_output_stream_close((GOutputStream*)outstream,NULL,error);
     g_object_unref(outfile) ;
     g_object_unref(outstream) ;
 
 out:
-    unzCloseCurrentFile (epub_document->epubDocument) ;
+	{
+		int close_ret = unzCloseCurrentFile (epub_document->epubDocument);
+		if (close_ret == UNZ_CRCERROR) {
+			g_set_error_literal (error,
+					     EV_DOCUMENT_ERROR,
+					     EV_DOCUMENT_ERROR_INVALID,
+					     "epub archive CRC error");
+			g_debug ("E2: CRC error on close");
+			result = FALSE;
+		}
+	}
     g_string_free(gfilepath,TRUE);
     g_free(currentfilename);
 	return result;
@@ -789,9 +877,25 @@ extract_epub_from_container (const gchar* uri,
 
     tmp_gfile = g_file_new_for_path (epub_document->tmp_archive_dir);
 
+	gsize total_extracted = 0;
+	guint file_count = 0;
+
     while ( TRUE )
     {
-        if ( extract_one_file(epub_document, tmp_gfile, &err) == FALSE )
+		file_count++;
+		if (file_count > EPUB_MAX_FILE_COUNT) {
+			g_set_error_literal (error,
+					     EV_DOCUMENT_ERROR,
+					     EV_DOCUMENT_ERROR_INVALID,
+					     "epub has too many files");
+			g_debug ("E2: file count limit reached (%u files)",
+				 file_count);
+			result = FALSE;
+			break;
+		}
+
+        if ( extract_one_file(epub_document, tmp_gfile,
+			      &total_extracted, &err) == FALSE )
         {
             if (err) {
                 g_propagate_error (error, err);
@@ -805,10 +909,22 @@ extract_epub_from_container (const gchar* uri,
 			goto out;
         }
 
-        if ( unzGoToNextFile(epub_document->epubDocument) == UNZ_END_OF_LIST_OF_FILE ) {
-            result = TRUE;
-            break;
-        }
+		{
+			int ret = unzGoToNextFile (epub_document->epubDocument);
+			if (ret == UNZ_END_OF_LIST_OF_FILE) {
+				result = TRUE;
+				break;
+			}
+			if (ret != UNZ_OK) {
+				g_set_error_literal (error,
+						     EV_DOCUMENT_ERROR,
+						     EV_DOCUMENT_ERROR_INVALID,
+						     "could not navigate epub archive");
+				g_debug ("E2: unzGoToNextFile returned %d", ret);
+				result = FALSE;
+				break;
+			}
+		}
     }
 
 out:
@@ -881,15 +997,9 @@ get_uri_to_content(const gchar* uri,GError ** error,EpubDocument *epub_document)
 
 	gchar* documentfolder = g_strrstr((gchar*)relativepath,"/");
 	if (documentfolder != NULL) {
-		gchar* copybuffer = (gchar*)relativepath ;
-		gchar* directorybuffer = g_malloc0(sizeof(gchar*)*100);
-		gchar* writer = directorybuffer;
-
-		while(copybuffer != documentfolder) {
-			(*writer) = (*copybuffer);
-			writer++;copybuffer++;
-		}
-		*writer = '\0';
+		gsize dir_len = documentfolder - (gchar *) relativepath;
+		gchar *directorybuffer = g_strndup ((gchar *) relativepath, dir_len);
+		g_debug ("E3: directory prefix extracted safely (%zu bytes)", dir_len);
 
 		GString *documentdir = g_string_new(tmp_archive_dir);
 		g_string_append_printf(documentdir,"/%s",directorybuffer);
@@ -1645,7 +1755,7 @@ epub_document_set_index_pages(GList *index,GList *contentList)
 static void
 add_mathjax_script_node_to_file(gchar *filename, gchar *data)
 {
-	xmlDocPtr mathdocument = xmlParseFile (filename);
+	xmlDocPtr mathdocument = epub_parse_xml_file (filename);
 	xmlNodePtr mathroot = xmlDocGetRootElement(mathdocument);
 
 	if (mathroot == NULL)
