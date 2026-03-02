@@ -563,6 +563,7 @@ set_xml_root_node(xmlChar* rootname)
     }
     else
     {
+	   xml_free_doc ();
 	   return FALSE;
     }
 }
@@ -1065,6 +1066,7 @@ get_uri_to_content(const gchar* uri,GError ** error,EpubDocument *epub_document)
                             EV_DOCUMENT_ERROR,
                             EV_DOCUMENT_ERROR_INVALID,
                             _("epub file is invalid or corrupt"));
+        xml_free_doc();
         return NULL ;
     }
 
@@ -1075,6 +1077,7 @@ get_uri_to_content(const gchar* uri,GError ** error,EpubDocument *epub_document)
                             EV_DOCUMENT_ERROR,
                             EV_DOCUMENT_ERROR_INVALID,
                             _("epub file is corrupt, no container"));
+        xml_free_doc();
         return NULL ;
     }
 
@@ -1178,6 +1181,7 @@ setup_document_content_list(const gchar* content_uri, GError** error,gchar *docu
                             EV_DOCUMENT_ERROR,
                             EV_DOCUMENT_ERROR_INVALID,
                             _("epub file has no spine"));
+        xml_free_doc();
         return FALSE ;
     }
 
@@ -1187,6 +1191,7 @@ setup_document_content_list(const gchar* content_uri, GError** error,gchar *docu
                             EV_DOCUMENT_ERROR,
                             EV_DOCUMENT_ERROR_INVALID,
                             _("epub file has no manifest"));
+        xml_free_doc();
         return FALSE ;
     }
 
@@ -1231,7 +1236,7 @@ setup_document_content_list(const gchar* content_uri, GError** error,gchar *docu
             }
             else
             {
-                g_free (newnode->key);
+                xmlFree (newnode->key);
                 g_free (newnode);
                 errorflag = TRUE;
                 break;
@@ -1264,7 +1269,7 @@ setup_document_content_list(const gchar* content_uri, GError** error,gchar *docu
 
             if ( newnode->value == NULL )
             {
-                g_free (newnode->key);
+                xmlFree (newnode->key);
                 g_free (newnode);
                 errorflag = TRUE;
                 break;
@@ -1307,7 +1312,7 @@ free_tree_nodes(gpointer data)
 {
     contentListNode* dataptr = data ;
     g_free(dataptr->value);
-    g_free(dataptr->key);
+    xmlFree(dataptr->key);
     g_free(dataptr);
 }
 
@@ -1316,7 +1321,7 @@ free_link_nodes(gpointer data)
 {
     linknode* dataptr = data ;
     g_free(dataptr->pagelink);
-    g_free(dataptr->linktext);
+    xmlFree(dataptr->linktext);
 
 	if (dataptr->children) {
 		g_list_free_full(dataptr->children,(GDestroyNotify)free_link_nodes);
@@ -1389,7 +1394,7 @@ get_child_list(xmlNodePtr ol,gchar* documentdir)
 				if (filepath == NULL) {
 					g_debug ("E4: skipping invalid nav href");
 					xmlFree (filename);
-					g_free (newlinknode->linktext);
+					xmlFree (newlinknode->linktext);
 					g_free (newlinknode);
 					newlinknode = NULL;
 					break;
@@ -1500,7 +1505,7 @@ setup_document_children(EpubDocument *epub_document,xmlNodePtr node)
 
             if (safe_link == NULL) {
                 g_debug ("E4: skipping invalid navPoint src");
-                g_free (newnode->linktext);
+                xmlFree (newnode->linktext);
                 g_free (fragment);
                 g_free (newnode);
                 fragment = NULL;
@@ -1879,10 +1884,15 @@ static void
 add_mathjax_script_node_to_file(gchar *filename, gchar *data)
 {
 	xmlDocPtr mathdocument = epub_parse_xml_file (filename);
+	if (mathdocument == NULL)
+		return;
+
 	xmlNodePtr mathroot = xmlDocGetRootElement(mathdocument);
 
-	if (mathroot == NULL)
+	if (mathroot == NULL) {
+		xmlFreeDoc (mathdocument);
 		return;
+	}
 
 	xmlNodePtr head = mathroot->children;
 
@@ -1893,7 +1903,13 @@ add_mathjax_script_node_to_file(gchar *filename, gchar *data)
 		head = head->next;
 	}
 
+	if (head == NULL) {
+		xmlFreeDoc (mathdocument);
+		return;
+	}
+
 	if (xmlStrcmp(head->name,(xmlChar*)"head")) {
+		xmlFreeDoc (mathdocument);
 		return ;
 	}
 
@@ -1936,7 +1952,7 @@ epub_document_add_mathJax(gchar* containeruri,gchar* documentdir)
 			if (filename == NULL) {
 				g_debug ("E4: skipping invalid MathJax href");
 				xmlFree (href);
-				g_free (mathml);
+				xmlFree (mathml);
 				item = item->next;
 				continue;
 			}
@@ -1945,7 +1961,7 @@ epub_document_add_mathJax(gchar* containeruri,gchar* documentdir)
 			xmlFree(href);
 			g_free(filename);
 		}
-		g_free(mathml);
+		xmlFree(mathml);
 		item = item->next;
 	}
 	xml_free_doc();
